@@ -1,7 +1,10 @@
 import argparse
+import shutil
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from stitchprep.cli import main, parse_hoop
 
@@ -28,29 +31,33 @@ def test_parse_hoop_rejects_bad_input(text):
         parse_hoop(text)
 
 
-def test_valid_run_prints_the_settings_and_exits_zero(capsys):
-    code = main([str(LOGO), "--width", "80", "--colors", "4", "--hoop", "100x100"])
+def test_writes_the_svg_and_prints_a_summary(capsys, tmp_path):
+    out = tmp_path / "out.svg"
 
-    out = capsys.readouterr().out
+    code = main([str(LOGO), "--width", "80", "--colors", "4", "--hoop", "100x100", "-o", str(out)])
+
+    printed = capsys.readouterr().out
     assert code == 0
-    assert "80" in out
-    assert "4" in out
-    assert "100 x 100" in out
+    assert ET.parse(out).getroot().get("width") == "80mm"
+    assert "80 x 80 mm" in printed
+    assert "4 of max 4" in printed
+    assert f"wrote {out}" in printed
 
 
-def test_defaults_come_from_config(capsys):
-    code = main([str(LOGO)])
+def test_output_defaults_to_input_name_with_svg_extension(tmp_path):
+    art = tmp_path / "art.png"
+    shutil.copy(LOGO, art)
 
-    out = capsys.readouterr().out
+    assert main([str(art)]) == 0
+    assert (tmp_path / "art.svg").is_file()
+
+
+def test_report_flag_says_it_is_not_built_yet(capsys, tmp_path):
+    code = main([str(LOGO), "-o", str(tmp_path / "out.svg"), "--report", str(tmp_path / "r.json")])
+
     assert code == 0
-    assert "90" in out
-    assert "6" in out
-
-
-def test_output_defaults_to_input_name_with_svg_extension(capsys):
-    main([str(LOGO)])
-
-    assert "logo.svg" in capsys.readouterr().out
+    assert "M4" in capsys.readouterr().out
+    assert not (tmp_path / "r.json").exists()
 
 
 def test_missing_input_file_is_an_error(capsys, tmp_path):
@@ -75,3 +82,20 @@ def test_design_wider_than_hoop_is_reported_cleanly(capsys):
 
     assert code == 2
     assert "hoop" in capsys.readouterr().err
+
+
+def test_design_taller_than_hoop_is_reported_cleanly(capsys, tmp_path):
+    tall = tmp_path / "tall.png"
+    Image.new("RGB", (100, 300), "black").save(tall)
+
+    code = main([str(tall), "-o", str(tmp_path / "out.svg")])
+
+    assert code == 2
+    assert "taller" in capsys.readouterr().err
+
+
+def test_unwritable_output_is_reported_cleanly(capsys, tmp_path):
+    code = main([str(LOGO), "-o", str(tmp_path / "no_such_folder" / "out.svg")])
+
+    assert code == 2
+    assert "could not write" in capsys.readouterr().err

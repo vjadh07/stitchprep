@@ -5,6 +5,20 @@ import pytest
 
 from stitchprep.core.config import Config, ConfigError
 
+POSITIVE_FIELDS = [
+    "target_width_mm",
+    "hoop_width_mm",
+    "hoop_height_mm",
+    "min_feature_mm",
+    "fill_inset_mm",
+    "running_max_width_mm",
+    "satin_max_width_mm",
+    "px_per_mm",
+    "speck_area_mm2",
+    "color_merge_delta_e",
+    "simplify_mm",
+]
+
 
 def test_defaults_match_the_spec():
     config = Config()
@@ -17,6 +31,16 @@ def test_defaults_match_the_spec():
     assert config.fill_inset_mm == 0.5
     assert config.running_max_width_mm == 1.5
     assert config.satin_max_width_mm == 7.0
+
+
+def test_m1_defaults():
+    config = Config()
+
+    assert config.px_per_mm == 10.0
+    assert config.remove_background is True
+    assert config.speck_area_mm2 == 0.25
+    assert config.color_merge_delta_e == 8.0
+    assert config.simplify_mm == 0.1
 
 
 def test_config_cannot_be_changed_after_creation():
@@ -35,20 +59,9 @@ def test_replace_makes_a_new_config_and_keeps_the_old_one():
     assert original.max_colors == 6
 
 
-@pytest.mark.parametrize(
-    "field",
-    [
-        "target_width_mm",
-        "hoop_width_mm",
-        "hoop_height_mm",
-        "min_feature_mm",
-        "fill_inset_mm",
-        "running_max_width_mm",
-        "satin_max_width_mm",
-    ],
-)
-@pytest.mark.parametrize("bad_value", [0.0, -5.0, math.nan, math.inf])
-def test_lengths_must_be_positive_and_finite(field, bad_value):
+@pytest.mark.parametrize("field", POSITIVE_FIELDS)
+@pytest.mark.parametrize("bad_value", [0.0, -5.0, math.nan, math.inf, "10", None, True])
+def test_numbers_must_be_positive_and_finite(field, bad_value):
     with pytest.raises(ConfigError, match=field):
         Config(**{field: bad_value})
 
@@ -61,6 +74,12 @@ def test_max_colors_must_be_a_whole_number_of_at_least_one(bad_colors):
 
 def test_one_color_is_allowed():
     assert Config(max_colors=1).max_colors == 1
+
+
+@pytest.mark.parametrize("bad_flag", [1, "yes", None])
+def test_remove_background_must_be_a_real_bool(bad_flag):
+    with pytest.raises(ConfigError, match="remove_background"):
+        Config(remove_background=bad_flag)
 
 
 def test_design_wider_than_the_hoop_is_an_error():

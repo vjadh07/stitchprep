@@ -9,7 +9,10 @@ import sys
 from pathlib import Path
 
 from stitchprep import __version__
+from stitchprep.core.colors import to_hex
 from stitchprep.core.config import Config, ConfigError
+from stitchprep.core.io_raster import ArtworkError
+from stitchprep.core.pipeline import PrepareResult, prepare
 
 SUPPORTED_INPUTS = (".png", ".jpg", ".jpeg")
 EXIT_OK = 0
@@ -59,7 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "-o", "--output", type=Path, help="SVG to write (default: input name with .svg)"
     )
-    parser.add_argument("--report", type=Path, help="JSON report to write (optional)")
+    parser.add_argument("--report", type=Path, help="JSON report to write (coming in M4)")
     return parser
 
 
@@ -77,12 +80,20 @@ def main(argv: list[str] | None = None) -> int:
             hoop_width_mm=args.hoop[0],
             hoop_height_mm=args.hoop[1],
         )
-    except ConfigError as error:
+        result = prepare(args.input, config)
+    except (ConfigError, ArtworkError) as error:
         return _fail(str(error))
 
     output = args.output or args.input.with_suffix(".svg")
-    _print_settings(args.input, output, args.report, config)
-    print("The pipeline is not built yet (coming in M1). Nothing was written.")
+    try:
+        output.write_text(result.svg, encoding="utf-8")
+    except OSError as error:
+        return _fail(f"could not write {output}: {error.strerror}")
+
+    _print_summary(args.input, config, result)
+    print(f"wrote {output}")
+    if args.report:
+        print("note: --report is not built yet (coming in M4), so no report was written.")
     return EXIT_OK
 
 
@@ -94,14 +105,23 @@ def _input_problem(path: Path) -> str | None:
     return None
 
 
-def _print_settings(source: Path, output: Path, report: Path | None, config: Config) -> None:
+def _print_summary(source: Path, config: Config, result: PrepareResult) -> None:
+    colors = " ".join(to_hex(color) for color in result.palette)
+    background = (
+        f"{to_hex(result.background)}, left unstitched" if result.background else "none removed"
+    )
+    shapes = sum(len(layer.shapes) for layer in result.layers)
+    specks = sum(1 for removal in result.removals if removal.reason == "speck")
     print(f"stitchprep {__version__}")
-    print(f"  input   {source}")
-    print(f"  output  {output}")
-    print(f"  report  {report or '(none)'}")
-    print(f"  width   {config.target_width_mm:g} mm")
-    print(f"  hoop    {config.hoop_width_mm:g} x {config.hoop_height_mm:g} mm")
-    print(f"  colors  up to {config.max_colors}")
+    print(f"  input       {source}")
+    print(
+        f"  size        {result.width_mm:g} x {result.height_mm:g} mm "
+        f"(hoop {config.hoop_width_mm:g} x {config.hoop_height_mm:g} mm)"
+    )
+    print(f"  colors      {len(result.palette)} of max {config.max_colors}: {colors}")
+    print(f"  background  {background}")
+    print(f"  shapes      {shapes}")
+    print(f"  cleanup     {specks} specks removed")
 
 
 def _fail(message: str) -> int:

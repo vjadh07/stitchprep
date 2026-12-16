@@ -1,0 +1,216 @@
+"""Reduce artwork to a few thread colors.
+
+Steps: find a plain background, run k-means in LAB (where distance matches how
+different colors look), merge near-duplicates, drop "fringe" colors that only exist
+on blended edges, remove the background, and cap the count at max_colors."""
+
+from __future__ import annotations
+
+import warnings
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.cluster.vq import kmeans2
+from scipy.ndimage import binary_erosion
+from skimage.color import lab2rgb, rgb2lab
+
+from stitchprep.core.config import Config
+from stitchprep.core.io_raster import ArtworkError, Raster
+
+RGB = tuple[int, int, int]
+
+UNSTITCHED = -1
+SEED = 7  # fixed so the same artwork always gives the same result
+SAMPLE_SIZE = 20_000  # k-means runs on a sample, then every pixel is assigned
+
+# Background: at least this share of the border must be within this delta E of one color.
+BG_BORDER_SHARE = 0.8
+BG_MATCH_DELTA_E = 10.0
+
+# A color whose pixels are almost all on an edge (under 10% interior) is a blend, not a thread.
+FRINGE_INTERIOR_SHARE = 0.1
+
+
+@dataclass(frozen=True)
+class Quantized:
+    labels: np.ndarray  # (height, width) int16: thread index, or -1 where nothing is stitched
+    palette: tuple[RGB, ...]  # thread colors, largest area first
+    background: RGB | None  # plain background that was left unstitched, if any
+    px_per_mm: float
+
+
+def quantize(raster: Raster, config: Config) -> Quantized:
+    if not raster.opaque.any():
+        raise ArtworkError("The artwork is fully transparent, so there is nothing to stitch.")
+
+    lab = rgb2lab(raster.rgb)
+    background = _find_background(lab, raster.opaque) if config.remove_background else None
+    extra_for_background = 1 if background is not None else 0
+
+    centers = _kmeans(lab[raster.opaque], config.max_colors + extra_for_background)
+    labels = _assign(lab, raster.opaque, centers)
+    centers, labels = _merge_similar(centers, labels, config.color_merge_delta_e)
+    centers, labels = _drop_fringe(centers, labels, lab)
+    centers, labels, background = _remove_background(centers, labels, background)
+    centers, labels = _cap_colors(centers, labels, config.max_colors)
+
+    if len(centers) == 0:
+        raise ArtworkError("Nothing to stitch: the artwork is only background.")
+
+    centers, labels = _sort_by_area(centers, labels)
+    labels = labels.astype(np.int16)
+    labels.flags.writeable = False
+    return Quantized(
+        labels=labels,
+        palette=tuple(_to_rgb(center) for center in centers),
+        background=_to_rgb(background) if background is not None else None,
+        px_per_mm=raster.px_per_mm,
+    )
+
+
+def _find_background(lab: np.ndarray, opaque: np.ndarray) -> np.ndarray | None:
+    """Return the background color in LAB if the border is mostly one plain color."""
+    border = np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]])
+    border_opaque = np.concatenate([opaque[0], opaque[-1], opaque[:, 0], opaque[:, -1]])
+    if border_opaque.mean() < 0.5:
+        return None  # transparent background: the fabric already shows there
+    pixels = border[border_opaque]
+    median = np.median(pixels, axis=0)
+    close = np.linalg.norm(pixels - median, axis=1) < BG_MATCH_DELTA_E
+    return median if close.mean() >= BG_BORDER_SHARE else None
+
+
+def _kmeans(pixels: np.ndarray, k: int) -> np.ndarray:
+    rng = np.random.default_rng(SEED)
+    if len(pixels) > SAMPLE_SIZE:
+        pixels = pixels[rng.choice(len(pixels), SAMPLE_SIZE, replace=False)]
+    k = min(k, len(np.unique(pixels, axis=0)))
+    with warnings.catch_warnings():
+        # kmeans2 warns about empty clusters. Those get dropped later anyway.
+        warnings.simplefilter("ignore", UserWarning)
+        centers, _ = kmeans2(pixels, k, minit="++", seed=rng)
+    return centers
+
+
+def _nearest(pixels: np.ndarray, centers: np.ndarray) -> np.ndarray:
+    """Index of the closest center for each pixel. Loops over centers to keep memory flat."""
+    best = np.full(len(pixels), np.inf)
+    index = np.zeros(len(pixels), dtype=np.int64)
+    for i, center in enumerate(centers):
+        distance = ((pixels - center) ** 2).sum(axis=1)
+        closer = distance < best
+        best = np.where(closer, distance, best)
+        index = np.where(closer, i, index)
+    return index
+
+
+def _assign(lab: np.ndarray, opaque: np.ndarray, centers: np.ndarray) -> np.ndarray:
+    labels = np.full(opaque.shape, UNSTITCHED, dtype=np.int64)
+    labels[opaque] = _nearest(lab[opaque], centers)
+    return labels
+
+
+def _counts(labels: np.ndarray, n: int) -> np.ndarray:
+    return np.bincount(labels[labels >= 0], minlength=n)
+
+
+def _compact(
+    centers: np.ndarray, labels: np.ndarray, keep: list[int]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Keep only these clusters, renumbered in the given order. Others become unstitched."""
+    lookup = np.full(len(centers), UNSTITCHED, dtype=np.int64)
+    lookup[keep] = np.arange(len(keep))
+    new_labels = np.where(labels >= 0, lookup[np.clip(labels, 0, None)], UNSTITCHED)
+    return centers[keep], new_labels
+
+
+def _closest_pair(centers: np.ndarray) -> tuple[int, int, float]:
+    distance = np.linalg.norm(centers[:, None] - centers[None, :], axis=-1)
+    np.fill_diagonal(distance, np.inf)
+    i, j = np.unravel_index(np.argmin(distance), distance.shape)
+    return int(min(i, j)), int(max(i, j)), float(distance[i, j])
+
+
+def _merge_pair(
+    centers: np.ndarray, labels: np.ndarray, i: int, j: int
+) -> tuple[np.ndarray, np.ndarray]:
+    counts = _counts(labels, len(centers))
+    weight = max(counts[i] + counts[j], 1)
+    merged = centers.copy()
+    merged[i] = (centers[i] * counts[i] + centers[j] * counts[j]) / weight
+    relabeled = np.where(labels == j, i, labels)
+    return _compact(merged, relabeled, [c for c in range(len(centers)) if c != j])
+
+
+def _merge_similar(
+    centers: np.ndarray, labels: np.ndarray, threshold: float
+) -> tuple[np.ndarray, np.ndarray]:
+    while len(centers) > 1:
+        i, j, distance = _closest_pair(centers)
+        if distance >= threshold:
+            break
+        centers, labels = _merge_pair(centers, labels, i, j)
+    return centers, labels
+
+
+def _interior_share(labels: np.ndarray, n: int) -> np.ndarray:
+    """For each cluster, the share of its pixels whose 8 neighbors are the same cluster."""
+    shares = np.zeros(n)
+    for i in range(n):
+        mask = labels == i
+        count = mask.sum()
+        if count:
+            interior = binary_erosion(mask, structure=np.ones((3, 3)), border_value=1)
+            shares[i] = interior.sum() / count
+    return shares
+
+
+def _drop_fringe(
+    centers: np.ndarray, labels: np.ndarray, lab: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    shares = _interior_share(labels, len(centers))
+    keep = [i for i in range(len(centers)) if shares[i] >= FRINGE_INTERIOR_SHARE]
+    if not keep:
+        keep = [int(np.argmax(shares * _counts(labels, len(centers))))]
+    fringe = np.isin(labels, [i for i in range(len(centers)) if i not in keep])
+    nearest_kept = np.array(keep)[_nearest(lab[fringe], centers[keep])]
+    relabeled = labels.copy()
+    relabeled[fringe] = nearest_kept
+    return _compact(centers, relabeled, keep)
+
+
+def _remove_background(
+    centers: np.ndarray, labels: np.ndarray, background: np.ndarray | None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    if background is None:
+        return centers, labels, None
+    distance = np.linalg.norm(centers - background, axis=1)
+    index = int(np.argmin(distance))
+    if distance[index] >= BG_MATCH_DELTA_E:
+        return centers, labels, None  # no cluster looks like the background
+    keep = [c for c in range(len(centers)) if c != index]
+    new_centers, new_labels = _compact(centers, labels, keep)
+    return new_centers, new_labels, centers[index]
+
+
+def _cap_colors(
+    centers: np.ndarray, labels: np.ndarray, max_colors: int
+) -> tuple[np.ndarray, np.ndarray]:
+    while len(centers) > max_colors:
+        i, j, _ = _closest_pair(centers)
+        centers, labels = _merge_pair(centers, labels, i, j)
+    return centers, labels
+
+
+def _sort_by_area(centers: np.ndarray, labels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    order = np.argsort(-_counts(labels, len(centers)), kind="stable")
+    return _compact(centers, labels, [int(i) for i in order])
+
+
+def to_hex(color: RGB) -> str:
+    return "#{:02x}{:02x}{:02x}".format(*color)
+
+
+def _to_rgb(lab_color: np.ndarray) -> RGB:
+    rgb = lab2rgb(np.asarray(lab_color, dtype=float).reshape(1, 1, 3))[0, 0]
+    return tuple(int(round(v)) for v in np.clip(rgb * 255, 0, 255))

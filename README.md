@@ -11,13 +11,22 @@ stitches and machine files (DST, PES).
 
 ## Status
 
-Early. Right now it has the settings and a command line skeleton. The pipeline is next.
+Early. It can turn a PNG or JPG into a clean, flat-color SVG at the real stitched size.
+Stitch rules and Ink/Stitch settings come next.
 
 - [x] M0: repo, config, CLI skeleton, test images
-- [ ] M1: image in, cleaned vector SVG out at the right physical size
+- [x] M1: image in, cleaned vector SVG out at the right physical size
 - [ ] M2: rules (remove tiny details, fill vs running stitch)
 - [ ] M3: SVG that Ink/Stitch can stitch with no manual edits
 - [ ] M4: stitch order, stitch count estimate, full report
+
+## How it works so far
+
+1. Load the image and resize it to its real size (10 pixels per mm).
+2. Find a plain background and leave it unstitched.
+3. Reduce to a few thread colors (k-means in LAB color space).
+4. Remove specks too small to stitch.
+5. Trace each color into shapes and write an SVG in millimeters.
 
 ## Setup
 
@@ -32,10 +41,22 @@ pip install -e ".[dev]"
 ## Use
 
 ```
-stitchprep input.png --width 90 --colors 6 --hoop 100x100 -o out.svg --report out.json
+stitchprep input.png --width 90 --colors 6 --hoop 100x100 -o out.svg
 ```
 
-Sizes are in mm. Defaults are 90 mm wide, 6 colors, and a 100x100 hoop.
+Sizes are in mm. Defaults are 90 mm wide, 6 colors, and a 100x100 hoop. It prints a
+short summary:
+
+```
+stitchprep 0.0.1
+  input       tests/fixtures/logo.png
+  size        90 x 90 mm (hoop 100 x 100 mm)
+  colors      4 of max 6: #1d2b53 #fdfdfe #e4572e #f3c13a
+  background  none removed
+  shapes      9
+  cleanup     2 specks removed
+wrote out.svg
+```
 
 ## Tests
 
@@ -45,6 +66,11 @@ pytest
 
 The test images are in `tests/fixtures`. To rebuild them, run
 `python tests/fixtures/make_fixtures.py`.
+
+## Docs
+
+- `docs/decisions.md`: every design decision and why
+- `docs/vectorize-comparison.md`: how the tracing method was picked
 
 ## License
 
