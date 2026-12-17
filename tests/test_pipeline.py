@@ -5,14 +5,18 @@ from pathlib import Path
 import numpy as np
 import pytest
 from PIL import Image
+from shapely.geometry import Polygon
 from skimage.color import rgb2lab
 
 from stitchprep.core.config import Config
 from stitchprep.core.io_raster import ArtworkError
+from stitchprep.core.params import FillParams, RunningParams
 from stitchprep.core.pipeline import prepare
 from stitchprep.core.rules import StitchType
 
 FIXTURES = Path(__file__).parent / "fixtures"
+SVG = "{http://www.w3.org/2000/svg}"
+INKSTITCH = "{http://inkstitch.org/namespace}"
 
 # Golden numbers at the default 90 mm. If one of these changes, a stage changed
 # behavior: check it on purpose.
@@ -43,6 +47,14 @@ def _delta_e(a, b) -> float:
 def _stitch_counts(result) -> tuple[int, int]:
     counts = Counter(shape.stitch for layer in result.layers for shape in layer.shapes)
     return counts[StitchType.FILL], counts[StitchType.RUNNING]
+
+
+def _rings(d: str) -> list[list[tuple[float, float]]]:
+    rings = []
+    for part in d.split("M")[1:]:
+        points = part.replace("Z", "").split("L")
+        rings.append([tuple(float(v) for v in point.strip().split(",")) for point in points])
+    return rings
 
 
 @pytest.fixture(scope="module")
@@ -157,6 +169,59 @@ def test_svg_is_at_physical_size(results, name, height):
     assert root.get("height") == f"{height:g}mm"
     assert results[name].width_mm == pytest.approx(90.0)
     assert results[name].height_mm == pytest.approx(height)
+
+
+def test_every_shape_gets_stitch_settings(results):
+    for result in results.values():
+        for layer in result.layers:
+            for shape in layer.shapes:
+                expected = FillParams if shape.stitch is StitchType.FILL else RunningParams
+                assert isinstance(shape.params, expected)
+
+
+def test_logo_base_bar_rows_run_along_the_bar(results):
+    yellow = results["logo.png"].layers[3]
+
+    bar = max(yellow.shapes, key=lambda shape: shape.length_mm / shape.width_mm)
+
+    assert bar.params.angle_deg == 0
+    assert bar.params.underlay_angle_deg == 90
+
+
+@pytest.mark.parametrize("name", GOLDEN_COLORS)
+def test_every_svg_path_carries_its_ink_stitch_method(results, name):
+    root = ET.fromstring(results[name].svg.encode())
+    fills, runs = _stitch_counts(results[name])
+
+    methods = Counter(
+        path.get(f"{INKSTITCH}fill_method") or path.get(f"{INKSTITCH}stroke_method")
+        for path in root.iter(f"{SVG}path")
+    )
+
+    assert methods == Counter({"tatami_fill": fills, "running_stitch": runs})
+
+
+@pytest.mark.parametrize("name", GOLDEN_COLORS)
+def test_fill_paths_read_back_as_valid_polygons_the_way_ink_stitch_reads_them(results, name):
+    # Ink/Stitch takes the biggest subpath as the outline and the rest as holes.
+    root = ET.fromstring(results[name].svg.encode())
+
+    for path in root.iter(f"{SVG}path"):
+        if path.get(f"{INKSTITCH}fill_method") is None:
+            continue
+        rings = sorted(_rings(path.get("d")), key=lambda ring: Polygon(ring).area, reverse=True)
+        assert Polygon(rings[0], rings[1:]).is_valid, path.get("id")
+
+
+def test_lineart_at_50_mm_traces_every_running_line_in_one_piece():
+    # At 50 mm the ring, the diagonal hairline and the zigzag are one thin shape.
+    # Sampling its outline for the ring's width broke the hairline parts into 37 pieces.
+    result = prepare(FIXTURES / "lineart.png", Config(target_width_mm=50.0))
+
+    runs = [s for layer in result.layers for s in layer.shapes if s.stitch is StitchType.RUNNING]
+
+    assert runs
+    assert all(len(shape.params.route.geoms) == 1 for shape in runs)
 
 
 def test_bytes_and_path_give_the_same_result():

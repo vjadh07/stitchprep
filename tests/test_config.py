@@ -17,6 +17,10 @@ POSITIVE_FIELDS = [
     "speck_area_mm2",
     "color_merge_delta_e",
     "simplify_mm",
+    "fill_row_spacing_mm",
+    "fill_stitch_length_mm",
+    "fill_underlay_inset_mm",
+    "running_stitch_length_mm",
 ]
 
 
@@ -41,6 +45,16 @@ def test_m1_defaults():
     assert config.speck_area_mm2 == 0.25
     assert config.color_merge_delta_e == 8.0
     assert config.simplify_mm == 0.1
+
+
+def test_m3_stitch_defaults():
+    config = Config()
+
+    assert config.fill_row_spacing_mm == 0.4
+    assert config.fill_stitch_length_mm == 4.0
+    assert config.fill_underlay is True
+    assert config.fill_underlay_inset_mm == 0.4
+    assert config.running_stitch_length_mm == 2.0
 
 
 def test_config_cannot_be_changed_after_creation():
@@ -76,10 +90,11 @@ def test_one_color_is_allowed():
     assert Config(max_colors=1).max_colors == 1
 
 
+@pytest.mark.parametrize("field", ["remove_background", "fill_underlay"])
 @pytest.mark.parametrize("bad_flag", [1, "yes", None])
-def test_remove_background_must_be_a_real_bool(bad_flag):
-    with pytest.raises(ConfigError, match="remove_background"):
-        Config(remove_background=bad_flag)
+def test_switches_must_be_real_bools(field, bad_flag):
+    with pytest.raises(ConfigError, match=field):
+        Config(**{field: bad_flag})
 
 
 def test_design_wider_than_the_hoop_is_an_error():
@@ -99,6 +114,13 @@ def test_running_stitch_limit_must_be_below_satin_limit():
 def test_min_feature_cannot_exceed_running_stitch_limit():
     with pytest.raises(ConfigError, match="min_feature_mm"):
         Config(min_feature_mm=2.0, running_max_width_mm=1.5)
+
+
+def test_underlay_inset_must_be_smaller_than_the_fill_test_inset():
+    # Every fill survives the fill_inset_mm test, so a smaller underlay inset always
+    # leaves some underlay. An equal or bigger one could wipe it out.
+    with pytest.raises(ConfigError, match="fill_underlay_inset_mm"):
+        Config(fill_underlay_inset_mm=0.5, fill_inset_mm=0.5)
 
 
 def test_config_error_is_a_value_error():

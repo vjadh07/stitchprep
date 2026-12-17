@@ -25,7 +25,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 from enum import Enum, StrEnum
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 import shapely
@@ -36,6 +36,9 @@ from stitchprep.core.colors import RGB
 from stitchprep.core.config import Config
 from stitchprep.core.io_raster import ArtworkError
 from stitchprep.core.vectorize import ColorLayer, polygons_in
+
+if TYPE_CHECKING:
+    from stitchprep.core.params import StitchParams
 
 # A shape is a fill when at least this share of its area survives the fill test.
 # Below it, the shape is a thin stroke with a few wider spots, like the joints of
@@ -85,6 +88,7 @@ class Shape:
     width_mm: float  # widest point (diameter of the largest circle that fits)
     length_mm: float  # long side of the tightest rotated box around it
     satin_candidate: bool  # long fill narrow enough for satin, once satin exists
+    params: StitchParams | None = None  # stitch settings, filled in by params.assign_params
 
 
 @dataclass(frozen=True)
@@ -346,7 +350,7 @@ def _running(piece: _Piece, config: Config) -> Shape:
     return Shape(
         stitch=StitchType.RUNNING,
         area=piece.polygon,
-        centerline=centerline(piece.polygon, piece.width, config.simplify_mm),
+        centerline=centerline(piece.polygon, config.simplify_mm),
         width_mm=piece.width,
         length_mm=piece.length,
         satin_candidate=False,

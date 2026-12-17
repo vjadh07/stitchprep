@@ -11,14 +11,15 @@ stitches and machine files (DST, PES).
 
 ## Status
 
-Early. It can turn a PNG or JPG into a clean, flat-color SVG at the real stitched size,
-and decide how each shape gets stitched: fill or running stitch.
-Ink/Stitch settings come next.
+Early. It turns a PNG or JPG into an SVG at the real stitched size that Ink/Stitch can
+stitch with no manual edits: every shape is a fill or a running stitch and carries its
+Ink/Stitch settings. All five test images export to DST and PES (see
+`docs/stitch-tests.md`). Stitch order and trims come next.
 
 - [x] M0: repo, config, CLI skeleton, test images
 - [x] M1: image in, cleaned vector SVG out at the right physical size
 - [x] M2: rules (remove tiny details, fill vs running stitch)
-- [ ] M3: SVG that Ink/Stitch can stitch with no manual edits
+- [x] M3: SVG that Ink/Stitch can stitch with no manual edits
 - [ ] M4: stitch order, stitch count estimate, full report
 
 ## How it works so far
@@ -34,7 +35,11 @@ Ink/Stitch settings come next.
    - details under 1 mm, and slivers squeezed between colors, merge into a neighbor
      or are removed
    - long narrow fills are flagged as satin candidates for later
-7. Write an SVG in millimeters: fills as filled shapes, running stitches as lines.
+7. Pick stitch settings: fill rows along each shape's long axis, 0.4 mm apart, with an
+   underlay at right angles; running stitches 2 mm long, each connected line sewn as
+   one unbroken path.
+8. Write an SVG for Ink/Stitch in millimeters: one Inkscape layer per thread color, and
+   every shape carrying its Ink/Stitch settings.
 
 ## Setup
 
@@ -68,6 +73,11 @@ stitchprep 0.0.1
 wrote out.svg
 ```
 
+To see the stitches, open the SVG in [Inkscape](https://inkscape.org) with
+[Ink/Stitch](https://inkstitch.org/docs/install/) installed, select everything, and run
+Extensions > Ink/Stitch > Visualize and Export > Simulator. Save as DST or PES from
+File > Save a Copy.
+
 ## Tests
 
 ```
@@ -81,6 +91,8 @@ The test images are in `tests/fixtures`. To rebuild them, run
 
 - `docs/decisions.md`: every design decision and why
 - `docs/vectorize-comparison.md`: how the tracing method was picked
+- `docs/inkstitch-attributes.md`: every Ink/Stitch attribute we write, linked to its source line
+- `docs/stitch-tests.md`: Ink/Stitch export checks, and machine stitch-outs
 
 ## License
 

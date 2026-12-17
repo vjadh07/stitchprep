@@ -94,8 +94,8 @@ Removing and merging
 Centerlines
 
 - **The running stitch path is the medial axis, built from shapely's Voronoi diagram of points along the outline.** No new dependency.
-- **Outline points are spaced a quarter of the stroke width apart, at least 0.05 mm.** Wider spacing broke the zigzag into pieces; closer than half a pixel only costs time.
-- **Dead-end forks shorter than 0.8 times the typical stroke width are cut.** A square stroke end grows forks about 0.71 times the width; the crossbar of a small "t" is longer and stays.
+- **Outline points are spaced a quarter of the stroke width apart, at least 0.05 mm.** Wider spacing broke the zigzag into pieces; closer than half a pixel only costs time. (Changed in M3: always 0.05 mm, see below.)
+- **Dead-end forks shorter than 0.8 times the typical stroke width are cut.** A square stroke end grows forks about 0.71 times the width; the crossbar of a small "t" is longer and stays. (Changed in M3: the width of the stroke the fork hangs off, see below.)
 - **The typical stroke width is the median along the middle line, not the widest point.** A wide joint made the "t" crossbar look like a fork.
 - **Voronoi corners are snapped to a 0.000001 mm grid.** Without it, edges that should meet miss by a hair and the line falls apart.
 
@@ -106,3 +106,44 @@ Output and speed
 - **The CLI summary shows fill and running counts, satin candidates, and rule changes.** A quick check without opening the SVG.
 - **Every shape is grown for border checks once, with sharp corners.** Growing it again for every neighbor, with round corners, made the photo take 16 s; the rules now take about 2 s on it.
 - **Tiny tracing gaps from M1 (under one pixel each) are left alone for now.** Stitching covers gaps that small, and the fix belongs in vectorize, not in the rules.
+
+## M3
+
+The Ink/Stitch file
+
+- **Every attribute name comes from the Ink/Stitch v3.3.0 source, linked line by line in `docs/inkstitch-attributes.md`.** The plan says no guessing, and a test fails if the writer uses a name that is not listed there.
+- **Ink/Stitch's code is read, never copied.** It is GPL-3.0 and this repo is MIT. We only use its attribute names and file format, which any file made for it has to use.
+- **The file says it is Ink/Stitch file version 4.** Without it, Ink/Stitch sees our attributes, decides the file is old, asks to update it, and rewrites settings (for example the fill stitch length to 3 mm).
+- **Each thread color is an Inkscape layer named with its number and hex.** Anyone opening the file sees the color blocks right away.
+- **Each path is labeled, like "Fill 1.2 (satin candidate)" or "Running stitch 2.3".** Ink/Stitch puts labels in its warnings, so a warning points at a shape you can find.
+- **Paint goes in the `style` attribute, the way Inkscape saves it.** Inkscape's own style tools then work on our shapes like on anything drawn in Inkscape.
+- **Fills are snapped to the 0.01 mm grid as whole shapes, not point by point.** Rounding each point on its own made 2 of 107 fill outlines (the test images at 90, 60 and 50 mm) cross themselves where two edges pass within 0.01 mm, which Ink/Stitch flags as broken.
+- **If snapping cuts a fill at a hair-thin neck, each piece becomes its own path with the same settings.** Ink/Stitch reads one polygon per path. It never happened on the test images, but the file must stay valid if it does.
+
+Stitch settings
+
+- **Fill rows run along the shape's long axis (from the plan), in whole degrees.** A tenth of a degree is invisible in thread, and whole numbers are easy to read in the file.
+- **Angles are counter-clockwise on the page and kept between -90 and 90.** That is how Ink/Stitch reads them (checked in its fill code), and a row and its reverse are the same line.
+- **Tatami fill, Ink/Stitch's default.** It is the standard fill for flat areas and needs no extra guide lines.
+- **Fill rows 0.4 mm apart, not Ink/Stitch's 0.25 mm.** 0.4 mm is the usual density for 40 wt thread. 0.25 mm puts in 60% more stitches, which stiffens the fabric and puckers it. To be confirmed on a real stitch-out.
+- **Fill stitches up to 4 mm, same as Ink/Stitch.** Long enough to keep the count down, short enough not to snag.
+- **Underlay under every fill, at right angles to the top rows (Ink/Stitch's own default angle).** It holds the fabric flat so the top stitches lie smooth. The angle is written out so the file says what it does.
+- **Underlay stays 0.4 mm in from the edge (Ink/Stitch's default is 0).** So it never peeks out past the top stitches. It is under the 0.5 mm fill test, so every fill keeps some underlay, and Config refuses a bigger inset.
+- **Running stitch length 2 mm, not Ink/Stitch's 2.5 mm.** Our running lines are mostly small lettering and fine detail, and shorter stitches follow small curves better.
+- **No pull compensation yet.** How much the stitches pull in depends on the fabric and stabilizer, so it waits for real stitch-outs.
+- **Everything else is left to Ink/Stitch's defaults** (stagger, underlay row spacing, lock stitches). We only write what we chose and can defend.
+- **Stitch settings are stored on each shape (`Shape.params`), set in one step after the rules.** The rules decide what a shape is, `params.py` decides how it is sewn, and the writer only writes. M4 needs the same settings for the stitch count estimate.
+
+Running stitch paths
+
+- **Each connected running line is written as one unbroken path.** Ink/Stitch sews every subpath on its own and joins pieces less than 3 mm apart with a plain stitch, not a jump (checked in its stitch plan code). On branching letters like "m" that drew diagonal threads across the letter.
+- **Branches are joined by sewing the shortest stretches twice, down and back.** Dead ends are paired up by the shortest distance along the line, those stretches are doubled, and then the whole line is traced in one go. It costs 2 to 18 mm of extra thread per test image, and a doubled running stitch looks like the same line.
+- **Each path starts at its leftmost dead end.** The same artwork always gives the same file. M4 ordering can pick better starts.
+- **Outline points are spaced 0.05 mm apart on every shape (replaces the M2 quarter-width rule).** Spacing set by the widest part broke a hairline joined to the thick ring in the line art at 50 mm into 37 pieces, and parts of it disappeared. It costs about 1 s more on the line art.
+- **A dead-end fork is judged against the stroke it hangs off, not the whole shape (replaces the M2 rule).** One shape can be a 0.8 mm ring with 0.1 mm hairlines through it. Judged against the hairlines, every pixel-step fork on the ring survived and the route sewed 80 mm of burrs; now it is 2 mm. The small "t" crossbar still stays.
+- **Widths are only measured for lines that meet a dead end, and kept between passes.** Measuring is the slow part; this brought the line art back from 4.7 s to 3.6 s.
+
+Checking it
+
+- **M3 is checked by exporting every test image through Ink/Stitch from the command line.** DST, PES and Ink/Stitch's realistic render (the same stitch plan the simulator plays). The results are logged in `docs/stitch-tests.md`.
+- **Travel threads between nearby letters are left for M4.** Ink/Stitch joins running paths less than 3 mm apart with a plain stitch instead of a trim. Fixing that means choosing the order and where to trim, which is M4's job.

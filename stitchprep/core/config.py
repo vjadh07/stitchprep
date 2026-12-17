@@ -50,12 +50,33 @@ class Config:
     # How far outlines may be smoothed. 0.1 mm is one pixel, well under a thread width.
     simplify_mm: float = 0.1
 
+    # Fill stitching (Ink/Stitch tatami fill). Rows 0.4 mm apart is the usual
+    # density for 40 wt thread.
+    fill_row_spacing_mm: float = 0.4
+
+    # Longest stitch in a fill row. Longer stitches are loose and snag.
+    fill_stitch_length_mm: float = 4.0
+
+    # A sparse layer of stitches under every fill, at right angles to it, that holds
+    # the fabric flat before the top stitches go in.
+    fill_underlay: bool = True
+
+    # How far the underlay stays in from the edge, so it never peeks out. Must be
+    # smaller than fill_inset_mm, so every fill keeps some underlay.
+    fill_underlay_inset_mm: float = 0.4
+
+    # Stitch length along running stitch lines. Shorter than Ink/Stitch's 2.5 mm
+    # default, because our lines are mostly small lettering and fine detail.
+    running_stitch_length_mm: float = 2.0
+
     def __post_init__(self) -> None:
         _check_positive_numbers(self)
         _check_max_colors(self.max_colors)
         _check_bool("remove_background", self.remove_background)
+        _check_bool("fill_underlay", self.fill_underlay)
         _check_fits_hoop(self)
         _check_width_thresholds(self)
+        _check_underlay_inset(self)
 
 
 _POSITIVE_FIELDS = (
@@ -70,6 +91,10 @@ _POSITIVE_FIELDS = (
     "speck_area_mm2",
     "color_merge_delta_e",
     "simplify_mm",
+    "fill_row_spacing_mm",
+    "fill_stitch_length_mm",
+    "fill_underlay_inset_mm",
+    "running_stitch_length_mm",
 )
 
 
@@ -111,4 +136,13 @@ def _check_width_thresholds(config: Config) -> None:
         raise ConfigError(
             "min_feature_mm cannot be larger than running_max_width_mm "
             f"({config.min_feature_mm:g} > {config.running_max_width_mm:g})."
+        )
+
+
+def _check_underlay_inset(config: Config) -> None:
+    if config.fill_underlay_inset_mm >= config.fill_inset_mm:
+        raise ConfigError(
+            "fill_underlay_inset_mm must be smaller than fill_inset_mm "
+            f"({config.fill_underlay_inset_mm:g} >= {config.fill_inset_mm:g}), "
+            "or the underlay could vanish from the thinnest fills."
         )
