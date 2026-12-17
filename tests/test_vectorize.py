@@ -123,12 +123,12 @@ def test_fixture_shapes_are_valid_and_never_overlap(name):
 def test_repaired_outline_that_splits_into_pieces_is_kept():
     from shapely.geometry import GeometryCollection, LineString
 
-    from stitchprep.core.vectorize import _polygons_in
+    from stitchprep.core.vectorize import polygons_in
 
     bowtie = Polygon([(0, 0), (2, 2), (2, 0), (0, 2)])  # crosses itself
     mixed = GeometryCollection([shapely.make_valid(bowtie), LineString([(5, 5), (6, 6)])])
 
-    pieces = _polygons_in(mixed)
+    pieces = polygons_in(mixed)
 
     assert len(pieces) == 2
     assert all(isinstance(p, Polygon) for p in pieces)

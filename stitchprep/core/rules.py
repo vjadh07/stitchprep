@@ -1,0 +1,381 @@
+"""Rules engine: decide how every traced shape gets stitched.
+
+1. Fill test (from the spec): shrink each shape by fill_inset_mm and grow it back.
+   If at least half of the shape survives, it is a fill. Hairlines that hang off it
+   onto fabric (under half the fill limit, so 0.5 mm wide by default) are split off
+   as running stitches. Everything else stays in the fill: corner tips, pixel steps,
+   and strokes that just get a little narrower, like the curves and crossbars of
+   letters right at the limit.
+2. Any other shape is mostly thin (a few wider spots, like letter joints, do not
+   change that) and is classified as one piece by the width of its thin part:
+   - smaller than min_feature_mm in every direction: too small to stitch.
+   - at least running_max_width_mm wide: a fill anyway (only with a large inset).
+   - mostly bordered by other stitched shapes: a sliver between colors, too thin.
+   - otherwise it is a line on fabric: a running stitch along its centerline.
+3. Shapes that are too small or too thin merge into the fill they share the most
+   border with, so no fabric shows through. With no fill next to them, they are removed.
+4. Long fills up to satin_max_width_mm wide are flagged as satin candidates.
+
+"Fabric" means the unstitched area inside the canvas. Outside the canvas is not
+fabric (a sliver cut off by the edge of a photo is not a line someone drew), and
+neither are gaps too small to see (under min_feature_mm in every direction)."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass
+from enum import Enum, StrEnum
+from typing import Literal
+
+import numpy as np
+import shapely
+from shapely.geometry import MultiLineString, Polygon, box
+
+from stitchprep.core.centerline import centerline
+from stitchprep.core.colors import RGB
+from stitchprep.core.config import Config
+from stitchprep.core.io_raster import ArtworkError
+from stitchprep.core.vectorize import ColorLayer, polygons_in
+
+# A shape is a fill when at least this share of its area survives the fill test.
+# Below it, the shape is a thin stroke with a few wider spots, like the joints of
+# letters whose strokes are right at the limit, and it is stitched as one line.
+CORE_MIN_SHARE = 0.5
+
+# A thin part only splits off a fill as a hairline when it also fails a gentler fill
+# test, with the inset times this. Wider thin parts are the same stroke getting a
+# little narrower (or a pixel step on an edge) and stay in the fill.
+HAIRLINE_INSET_SHARE = 0.5
+
+# A thin shape with at least this share of its outline away from fabric sits between
+# colors. Slivers in the fixtures are at 74% to 100%; a line on fabric
+# is at 0%, and an outline drawn around a shape touches it on one side, about 50%.
+WEDGED_SHARE = 0.75
+
+# Fills at least this many times longer than they are wide count as "long" for satin.
+SATIN_MIN_ASPECT = 3.0
+
+# How exactly the widest point is measured, in mm.
+WIDTH_TOLERANCE_MM = 0.01
+
+# Leftover pieces smaller than this (mm2) are rounding noise from shrinking and growing.
+NOISE_AREA_MM2 = 0.001
+
+# Two shapes closer than this (mm) count as touching, to absorb rounding.
+TOUCH_MM = 0.001
+
+# Shared borders shorter than this (mm) are corner contacts, not real borders.
+MIN_SHARED_MM = 0.05
+
+# Segments per quarter circle when shrinking and growing shapes. Rounding error at a
+# 0.5 mm inset stays near 0.002 mm.
+BUFFER_QUAD_SEGS = 8
+
+
+class StitchType(StrEnum):
+    FILL = "fill"
+    RUNNING = "running"
+
+
+@dataclass(frozen=True)
+class Shape:
+    stitch: StitchType
+    area: Polygon  # the region in mm, origin at the top left, y pointing down
+    centerline: MultiLineString | None  # running stitch path; None for a fill
+    width_mm: float  # widest point (diameter of the largest circle that fits)
+    length_mm: float  # long side of the tightest rotated box around it
+    satin_candidate: bool  # long fill narrow enough for satin, once satin exists
+
+
+@dataclass(frozen=True)
+class StitchLayer:
+    color: RGB
+    shapes: tuple[Shape, ...]
+
+
+@dataclass(frozen=True)
+class Change:
+    action: Literal["removed", "merged"]
+    reason: Literal["too small", "too thin"]
+    color: RGB  # thread color the shape had
+    merged_into: RGB | None  # thread color that took its area, if merged
+    area_mm2: float
+    center_mm: tuple[float, float]  # (x, y) from the top left corner
+    width_mm: float
+    length_mm: float
+
+
+class _Kind(Enum):
+    FILL = "fill"
+    RUNNING = "running"
+    TOO_SMALL = "too small"
+    TOO_THIN = "too thin"
+
+
+_DROPPED = (_Kind.TOO_SMALL, _Kind.TOO_THIN)
+
+
+@dataclass(frozen=True)
+class _Piece:
+    polygon: Polygon
+    width: float
+    length: float
+
+
+@dataclass(frozen=True)
+class _Plan:
+    kind: _Kind
+    fill: Polygon | None  # area to fill (a fill shape minus its running lines)
+    lines: tuple[_Piece, ...]  # parts stitched as running stitches
+
+
+class _Neighbors:
+    """Every traced shape plus the fabric around them, indexed for finding what
+    touches what. Everything is grown by TOUCH_MM once up front, so borders can be
+    measured without rounding gaps."""
+
+    def __init__(
+        self, polygons: list[Polygon], canvas_mm: tuple[float, float], config: Config
+    ) -> None:
+        self.polygons = np.array(polygons, dtype=object)
+        self.grown = shapely.buffer(self.polygons, TOUCH_MM, join_style="mitre")
+        self.tree = shapely.STRtree(self.polygons)
+        fabric = _fabric(self.polygons, canvas_mm, config)
+        self.fabric = shapely.buffer(fabric, TOUCH_MM, join_style="mitre")
+        self.fabric_tree = shapely.STRtree(self.fabric)
+
+    def touching(self, shape: Polygon, skip: int) -> list[int]:
+        found = self.tree.query(shape, predicate="dwithin", distance=TOUCH_MM)
+        return [int(j) for j in found if j != skip]
+
+    def shared_borders(self, index: int) -> dict[int, float]:
+        """Length of shape `index`'s outline that each touching shape borders (mm)."""
+        shape = self.polygons[index]
+        others = self.touching(shape, skip=index)
+        lengths = _covered(shape.boundary, self.grown[others])
+        return {j: length for j, length in zip(others, lengths) if length >= MIN_SHARED_MM}
+
+    def away_from_fabric(self, shape: Polygon) -> float:
+        """Share of the shape's outline that does not face fabric (0 to 1)."""
+        outline = shape.boundary
+        hits = self.fabric_tree.query(outline, predicate="intersects")
+        exposed = sum(_covered(outline, self.fabric[hits]))
+        return max(0.0, 1.0 - exposed / outline.length)
+
+
+def _fabric(polygons: np.ndarray, canvas_mm: tuple[float, float], config: Config) -> np.ndarray:
+    """Unstitched areas inside the canvas that are big enough to see."""
+    open_areas = box(0.0, 0.0, *canvas_mm).difference(shapely.union_all(polygons))
+    visible = [p for p in polygons_in(open_areas) if measure_length(p) >= config.min_feature_mm]
+    return np.array(visible, dtype=object)
+
+
+def apply_rules(
+    layers: tuple[ColorLayer, ...], canvas_mm: tuple[float, float], config: Config
+) -> tuple[tuple[StitchLayer, ...], tuple[Change, ...]]:
+    """Classify every shape. canvas_mm is the design's (width, height)."""
+    owners = [index for index, layer in enumerate(layers) for _ in layer.shapes]
+    pieces = [_measure(shape) for layer in layers for shape in layer.shapes]
+    neighbors = _Neighbors([piece.polygon for piece in pieces], canvas_mm, config)
+    borders = [neighbors.shared_borders(i) for i in range(len(pieces))]
+    plans = [_plan(piece, neighbors, config) for piece in pieces]
+    targets = _merge_targets(plans, borders)
+
+    stitch_layers = _build_layers(layers, owners, pieces, plans, targets, config)
+    if not stitch_layers:
+        raise ArtworkError(
+            f"Nothing left to stitch: every shape is under the {config.min_feature_mm:g} mm "
+            "minimum detail size. Try a bigger width."
+        )
+    return stitch_layers, _changes(layers, owners, pieces, plans, targets)
+
+
+def measure_width(shape: Polygon) -> float:
+    """Widest point: diameter of the largest circle that fits inside."""
+    return 2 * shapely.maximum_inscribed_circle(shape, WIDTH_TOLERANCE_MM).length
+
+
+def measure_length(shape: Polygon) -> float:
+    """Long side of the tightest rotated box around the shape."""
+    corners = shapely.get_coordinates(shapely.minimum_rotated_rectangle(shape))
+    if len(corners) < 2:
+        return 0.0
+    return float(np.linalg.norm(np.diff(corners, axis=0), axis=1).max())
+
+
+def _measure(shape: Polygon) -> _Piece:
+    return _Piece(shape, measure_width(shape), measure_length(shape))
+
+
+def _covered(line, grown_others: np.ndarray) -> list[float]:
+    """How much of `line` each of the (already grown) other shapes covers, in mm."""
+    if len(grown_others) == 0:
+        return []
+    return [float(length) for length in shapely.length(shapely.intersection(line, grown_others))]
+
+
+def _plan(piece: _Piece, neighbors: _Neighbors, config: Config) -> _Plan:
+    cores = _cores(piece, config)
+    core_area = sum(core.area for core in cores)
+    if cores and core_area >= CORE_MIN_SHARE * piece.polygon.area:
+        lines = tuple(_hairlines(piece, neighbors, config))
+        fill = piece.polygon
+        if lines:
+            fill = fill.difference(shapely.union_all([line.polygon for line in lines]))
+        return _Plan(_Kind.FILL, fill, lines)
+
+    thin = _Piece(piece.polygon, _thin_width(piece, cores), piece.length)
+    kind = _classify_thin(thin, neighbors.away_from_fabric(piece.polygon), config)
+    if kind is _Kind.RUNNING:
+        return _Plan(kind, None, (thin,))
+    return _Plan(kind, piece.polygon if kind is _Kind.FILL else None, ())
+
+
+def _cores(piece: _Piece, config: Config) -> list[Polygon]:
+    """Parts that survive shrinking by fill_inset_mm and growing back."""
+    if piece.width <= 2 * config.fill_inset_mm:
+        return []
+    opened = _opening(piece.polygon, config.fill_inset_mm)
+    return [p for p in polygons_in(opened) if measure_length(p) >= config.min_feature_mm]
+
+
+def _opening(shape: Polygon, inset: float):
+    """The shape shrunk by `inset` and grown back: every part at least 2 x inset wide."""
+    shrunk = shape.buffer(-inset, quad_segs=BUFFER_QUAD_SEGS)
+    return shrunk.buffer(inset, quad_segs=BUFFER_QUAD_SEGS).intersection(shape)
+
+
+def _thin_width(piece: _Piece, cores: list[Polygon]) -> float:
+    """Widest point of the part of a mostly thin shape that failed the fill test."""
+    if not cores:
+        return piece.width
+    rest = polygons_in(piece.polygon.difference(shapely.union_all(cores)))
+    widths = [measure_width(part) for part in rest if part.area >= NOISE_AREA_MM2]
+    return max(widths, default=piece.width)
+
+
+def _hairlines(piece: _Piece, neighbors: _Neighbors, config: Config) -> list[_Piece]:
+    """Hairlines hanging off a fill shape onto fabric, as running stitch pieces."""
+    kept = _opening(piece.polygon, config.fill_inset_mm * HAIRLINE_INSET_SHARE)
+    lines = []
+    for part in polygons_in(piece.polygon.difference(kept)):
+        if part.area < NOISE_AREA_MM2 or measure_length(part) < config.min_feature_mm:
+            continue  # corner tip or rounding leftover: it stays in the fill
+        thin = _measure(part)
+        if _classify_thin(thin, neighbors.away_from_fabric(part), config) is _Kind.RUNNING:
+            lines.append(thin)
+    return lines
+
+
+def _classify_thin(piece: _Piece, share: float, config: Config) -> _Kind:
+    if piece.length < config.min_feature_mm:
+        return _Kind.TOO_SMALL
+    if piece.width >= config.running_max_width_mm:
+        return _Kind.FILL
+    if share >= WEDGED_SHARE:
+        return _Kind.TOO_THIN
+    return _Kind.RUNNING
+
+
+def _merge_targets(plans: list[_Plan], borders: list[dict[int, float]]) -> dict[int, int]:
+    """Fill shape each dropped shape merges into. A shape next to a fill merges into
+    the fill it shares the most border with. A shape that only touches other dropped
+    shapes follows them into their fill. Shapes missing here are removed.
+
+    Each pass only looks at targets settled in earlier passes, so the result does not
+    depend on the order of the shapes."""
+    fills = {i for i, plan in enumerate(plans) if plan.kind is _Kind.FILL}
+    pending = [i for i, plan in enumerate(plans) if plan.kind in _DROPPED]
+    targets: dict[int, int] = {}
+    while pending:
+        settled = dict(targets)
+        waiting = []
+        for i in pending:
+            options = {j: length for j, length in borders[i].items() if j in fills or j in settled}
+            if options:
+                best = max(sorted(options), key=options.__getitem__)
+                targets[i] = best if best in fills else settled[best]
+            else:
+                waiting.append(i)
+        if len(waiting) == len(pending):
+            break
+        pending = waiting
+    return targets
+
+
+def _build_layers(
+    layers: tuple[ColorLayer, ...],
+    owners: list[int],
+    pieces: list[_Piece],
+    plans: list[_Plan],
+    targets: dict[int, int],
+    config: Config,
+) -> tuple[StitchLayer, ...]:
+    incoming: dict[int, list[Polygon]] = defaultdict(list)
+    for i, j in targets.items():
+        incoming[j].append(pieces[i].polygon)
+
+    shapes: dict[int, list[Shape]] = defaultdict(list)
+    for i, plan in enumerate(plans):
+        if plan.fill is not None:
+            merged = shapely.union_all([plan.fill, *incoming[i]]) if incoming[i] else plan.fill
+            fills = [p for p in polygons_in(merged) if p.area >= NOISE_AREA_MM2]
+            shapes[owners[i]].extend(_fill(p, config) for p in fills)
+        shapes[owners[i]].extend(_running(line, config) for line in plan.lines)
+    return tuple(
+        StitchLayer(color=layer.color, shapes=tuple(shapes[index]))
+        for index, layer in enumerate(layers)
+        if shapes[index]
+    )
+
+
+def _fill(polygon: Polygon, config: Config) -> Shape:
+    width, length = measure_width(polygon), measure_length(polygon)
+    is_long = polygon.area >= SATIN_MIN_ASPECT * width * width
+    return Shape(
+        stitch=StitchType.FILL,
+        area=polygon,
+        centerline=None,
+        width_mm=width,
+        length_mm=length,
+        satin_candidate=width <= config.satin_max_width_mm and is_long,
+    )
+
+
+def _running(piece: _Piece, config: Config) -> Shape:
+    return Shape(
+        stitch=StitchType.RUNNING,
+        area=piece.polygon,
+        centerline=centerline(piece.polygon, piece.width, config.simplify_mm),
+        width_mm=piece.width,
+        length_mm=piece.length,
+        satin_candidate=False,
+    )
+
+
+def _changes(
+    layers: tuple[ColorLayer, ...],
+    owners: list[int],
+    pieces: list[_Piece],
+    plans: list[_Plan],
+    targets: dict[int, int],
+) -> tuple[Change, ...]:
+    changes = []
+    for i, (piece, plan) in enumerate(zip(pieces, plans)):
+        if plan.kind not in _DROPPED:
+            continue
+        target = targets.get(i)
+        center = piece.polygon.centroid
+        changes.append(
+            Change(
+                action="merged" if target is not None else "removed",
+                reason=plan.kind.value,
+                color=layers[owners[i]].color,
+                merged_into=layers[owners[target]].color if target is not None else None,
+                area_mm2=round(piece.polygon.area, 4),
+                center_mm=(round(center.x, 2), round(center.y, 2)),
+                width_mm=round(piece.width, 2),
+                length_mm=round(piece.length, 2),
+            )
+        )
+    return tuple(changes)

@@ -21,16 +21,18 @@ class Config:
     # Most thread colors the design may use.
     max_colors: int = 6
 
-    # Anything narrower than this is removed or merged into a neighbor.
+    # Details smaller than this in every direction are removed or merged into a neighbor.
     min_feature_mm: float = 1.0
 
-    # A shape that still exists after shrinking by this much is a fill.
+    # A shape that mostly still exists after shrinking by this much is a fill. Thin
+    # slivers that fail this test between other colors merge into a neighbor.
     fill_inset_mm: float = 0.5
 
-    # Shapes narrower than this become a running stitch along their centerline.
+    # Thin shapes (ones that fail the fill test) narrower than this become a running
+    # stitch along their centerline. The fill test comes first, as in the spec.
     running_max_width_mm: float = 1.5
 
-    # Long shapes between the running limit and this width are satin candidates.
+    # Long fills up to this width are flagged as satin candidates (satin comes later).
     satin_max_width_mm: float = 7.0
 
     # Working resolution. 10 px per mm matches the 0.1 mm steps machine files use.

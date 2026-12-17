@@ -12,7 +12,8 @@ from stitchprep.core.colors import RGB, quantize
 from stitchprep.core.config import Config
 from stitchprep.core.inkstitch_out import write_svg
 from stitchprep.core.io_raster import load_raster
-from stitchprep.core.vectorize import ColorLayer, vectorize
+from stitchprep.core.rules import Change, StitchLayer, apply_rules
+from stitchprep.core.vectorize import vectorize
 
 
 @dataclass(frozen=True)
@@ -20,23 +21,26 @@ class PrepareResult:
     svg: str
     width_mm: float
     height_mm: float
-    palette: tuple[RGB, ...]  # thread colors, largest area first
+    palette: tuple[RGB, ...]  # thread colors still in the design, largest area first
     background: RGB | None  # plain background left unstitched, if one was found
-    layers: tuple[ColorLayer, ...]  # shapes per thread color, in mm
-    removals: tuple[Removal, ...]  # what cleanup took out, and why
+    layers: tuple[StitchLayer, ...]  # classified shapes per thread color, in mm
+    removals: tuple[Removal, ...]  # specks cleanup took out of the image
+    changes: tuple[Change, ...]  # shapes the rules removed or merged, and why
 
 
 def prepare(source: Path | str | bytes, config: Config | None = None) -> PrepareResult:
     config = config or Config()
     raster = load_raster(source, config)
     cleaned, removals = remove_specks(quantize(raster, config), config)
-    layers = vectorize(cleaned, config)
+    canvas = (raster.width_mm, raster.height_mm)
+    layers, changes = apply_rules(vectorize(cleaned, config), canvas, config)
     return PrepareResult(
         svg=write_svg(layers, raster.width_mm, raster.height_mm),
         width_mm=raster.width_mm,
         height_mm=raster.height_mm,
-        palette=cleaned.palette,
+        palette=tuple(layer.color for layer in layers),
         background=cleaned.background,
         layers=layers,
         removals=removals,
+        changes=changes,
     )

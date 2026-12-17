@@ -72,7 +72,7 @@ def _assemble(rings: list[np.ndarray]) -> MultiPolygon:
     for i in range(len(rings)):
         if depth[i] % 2 == 0:
             shell = Polygon(rings[i], holes.get(i, []))
-            polygons.extend(_polygons_in(shell if shell.is_valid else shapely.make_valid(shell)))
+            polygons.extend(polygons_in(shell if shell.is_valid else shapely.make_valid(shell)))
     return MultiPolygon(polygons)
 
 
@@ -87,15 +87,15 @@ def _remove_overlaps(geometries: list) -> list:
 
 
 def _pieces(geometry) -> tuple[Polygon, ...]:
-    return tuple(p for p in _polygons_in(geometry) if p.area >= SLIVER_AREA_MM2)
+    return tuple(p for p in polygons_in(geometry) if p.area >= SLIVER_AREA_MM2)
 
 
-def _polygons_in(geometry) -> list[Polygon]:
+def polygons_in(geometry) -> list[Polygon]:
     """All polygons inside any geometry, dropping stray lines and points."""
     polygons: list[Polygon] = []
     for part in shapely.get_parts(geometry):
         if isinstance(part, Polygon):
             polygons.append(part)
         elif hasattr(part, "geoms"):
-            polygons.extend(_polygons_in(part))
+            polygons.extend(polygons_in(part))
     return polygons

@@ -41,6 +41,9 @@ def test_writes_the_svg_and_prints_a_summary(capsys, tmp_path):
     assert ET.parse(out).getroot().get("width") == "80mm"
     assert "80 x 80 mm" in printed
     assert "4 of max 4" in printed
+    assert "fill, 0 running stitch" in printed
+    assert "satin " in printed
+    assert "rules " in printed
     assert f"wrote {out}" in printed
 
 

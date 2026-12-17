@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 from stitchprep import __version__
@@ -13,6 +14,7 @@ from stitchprep.core.colors import to_hex
 from stitchprep.core.config import Config, ConfigError
 from stitchprep.core.io_raster import ArtworkError
 from stitchprep.core.pipeline import PrepareResult, prepare
+from stitchprep.core.rules import StitchType
 
 SUPPORTED_INPUTS = (".png", ".jpg", ".jpeg")
 EXIT_OK = 0
@@ -110,8 +112,11 @@ def _print_summary(source: Path, config: Config, result: PrepareResult) -> None:
     background = (
         f"{to_hex(result.background)}, left unstitched" if result.background else "none removed"
     )
-    shapes = sum(len(layer.shapes) for layer in result.layers)
+    shapes = [shape for layer in result.layers for shape in layer.shapes]
+    stitches = Counter(shape.stitch for shape in shapes)
+    satin = sum(shape.satin_candidate for shape in shapes)
     specks = sum(1 for removal in result.removals if removal.reason == "speck")
+    actions = Counter(change.action for change in result.changes)
     print(f"stitchprep {__version__}")
     print(f"  input       {source}")
     print(
@@ -120,8 +125,17 @@ def _print_summary(source: Path, config: Config, result: PrepareResult) -> None:
     )
     print(f"  colors      {len(result.palette)} of max {config.max_colors}: {colors}")
     print(f"  background  {background}")
-    print(f"  shapes      {shapes}")
+    print(
+        f"  shapes      {len(shapes)}: {stitches[StitchType.FILL]} fill, "
+        f"{stitches[StitchType.RUNNING]} running stitch"
+    )
+    fills = "fill" if satin == 1 else "fills"
+    print(f"  satin       {satin} long narrow {fills} (satin comes later)")
     print(f"  cleanup     {specks} specks removed")
+    print(
+        f"  rules       {actions['removed']} removed, {actions['merged']} merged into a "
+        "neighbor (too small or too thin)"
+    )
 
 
 def _fail(message: str) -> int:
