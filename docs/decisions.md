@@ -146,4 +146,61 @@ Running stitch paths
 Checking it
 
 - **M3 is checked by exporting every test image through Ink/Stitch from the command line.** DST, PES and Ink/Stitch's realistic render (the same stitch plan the simulator plays). The results are logged in `docs/stitch-tests.md`.
-- **Travel threads between nearby letters are left for M4.** Ink/Stitch joins running paths less than 3 mm apart with a plain stitch instead of a trim. Fixing that means choosing the order and where to trim, which is M4's job.
+- **Travel threads between nearby letters are left for M4.** Ink/Stitch joins running paths less than 3 mm apart with a plain stitch instead of a trim. Fixing that means choosing the order and where to trim, which is M4's job. (Done in M4: trims.)
+
+## M4
+
+Colors
+
+- **k-means first looks for 12 colors, and the cap merges real colors instead of averaging them.** With k-means set to max_colors, the logo at 3 colors got a cream (#fee6bb) that is not in the logo, and at 1 color a mauve. Now it keeps navy, orange and white.
+- **When two colors merge, the smaller one takes the bigger one's thread.** The color that covers more of the design is the one people recognize.
+- **Photos and gradients still let k-means average.** They have no real colors to keep, and averaging fits them better (mean color error 14.2 vs 15.3 delta E on the photo at 3 colors).
+- **Artwork counts as flat when its typical pixel is within 2.3 delta E of its color.** 2.3 is about the smallest difference people can see. The flat test images are at 0 to 1.6, the gradient and photo at 3.2 and 5.3.
+- **The engine remembers how many colors the artwork had before the cap.** So the "too many colors" warning can say what happened.
+
+Stitch order
+
+- **Colors with the biggest fills go first, and colors with only running stitches last.** The spec's "background first": big areas go down first, fine lines sit on top.
+- **Inside a color, the largest shape goes first, then always the nearest shape next (spec).** Simple, and it keeps jumps short.
+- **Each color starts from its largest shape, not from where the last color ended.** The spec says background first, and a color change stops the machine anyway.
+- **"Nearest" is measured where Ink/Stitch really moves the needle.** A fill starts nearest the previous stitch and ends nearest the next shape, and a running stitch ends at the end of its path (checked in its source).
+- **Each running stitch is turned to start at its end nearest the needle, and a closed loop starts at its nearest point.** Ink/Stitch starts a running stitch at the first point of its path, whatever is nearby.
+- **A running stitch with an empty route is refused with a clear error.** The pipeline never makes one, but the API will call the ordering step directly, and an empty path would be written into the SVG.
+
+Trims
+
+- **Trim when a jump inside a color is longer than 1 mm (`trim_jump_mm`).** Shorter jumps are sewn as one plain stitch on top of the fabric. Wilcom says connectors under 3 mm are usually invisible, but a smaller limit is needed when the thread contrasts with the background, which is the case for running stitches on bare fabric. At 1 mm the travel threads between letters are gone.
+- **No trim when the jump is 3 mm or less and a fill of a later color covers it.** Ink/Stitch sews jumps up to 3 mm as a stitch, and the later fill hides it. On the logo this saves 3 of 5 trims (navy circle to navy ring, under the white ring).
+- **No trim after the last shape of a color.** The color change comes next, and machines cut there.
+- **A trim is Ink/Stitch's `trim_after` on the shape's last path.** Ink/Stitch adds the lock stitches and the cut. Its CSV export shows exactly the trims the report counts, on all five test images.
+
+Stitch estimate
+
+- **Pushback on the spec's estimate formula: the rows are laid out and counted piece by piece.** Area / (row spacing x stitch length) came to 38% of the logo's real count, because edges and holes cut rows into short pieces with short end stitches (real stitches average 2.4 mm, not 4). Shops price per 1000 stitches, so that would misquote every job.
+- **2.5 extra stitches per row piece.** Measured on the three fill-only test images: 2.48, 2.56 and 2.69.
+- **Underlay is counted at 3 times the row spacing on the inset shape.** That is Ink/Stitch's default underlay spacing.
+- **8 tie stitches each time the thread starts (each color, and after each trim).** Ink/Stitch's default tie is about 4 stitches in and 4 out. It matters on small lettering with many trims.
+- **The estimate is within 10% of Ink/Stitch on all five test images, and a test keeps it there.** Close enough to quote from. It is called an estimate everywhere.
+- **The summary rounds it (to 100 above 1000, to 10 below).** So it does not look more exact than it is.
+
+Threads
+
+- **The default chart is the 64 colors PES files use, with Brother's names, from pyembroidery (MIT).** Your call (2026-12-17): there is no Madeira or Isacord chart we can ship, and Ink/Stitch's charts are GPL-3.0.
+- **Any GIMP .gpl chart can be passed in (`--threads`, `thread_chart`).** Ink/Stitch's 75 brand charts use that format (all 75 read fine), so you can match to Madeira or Isacord from your own install without this repo shipping them.
+- **"Applique" (PES 64) is left out of the chart.** It marks applique fabric, not a thread.
+- **Thread names say "PES 1" and so on, not a catalog number.** The numbers are color slots in the file format, and calling them catalog numbers would be wrong.
+- **The nearest thread is found with CIEDE2000.** It is the standard color difference for matching to a physical sample, and it is already in scikit-image. Clustering stays on CIE76.
+- **pyembroidery's MIT notice is inside the chart file.** MIT asks for the notice to travel with the data.
+- **A bad chart is a settings error, and it is read before any image work.** It fails fast with a clear message.
+- **Only a plain file up to 1 MB is read as a chart, with or without a byte order mark.** The API will take uploaded charts: a pipe or a device could be read forever, and Windows editors often save with a byte order mark.
+- **Control characters are taken out of thread names.** The names are printed in the summary, and a control character there could restyle the terminal.
+
+Report
+
+- **The report is one frozen dataclass, and the JSON is its fields.** The API can send it as is, and the CLI summary reads the same object.
+- **The JSON carries `report_version`.** The web app can tell when the format changes.
+- **Specks are summed per color; rule changes are listed one by one.** The photo has 2922 specks, and noise blobs one by one help nobody. Rule changes are shapes someone drew.
+- **Shapes are named "color.shape" in stitch order, the same as the SVG labels.** A warning points at a shape you can find in Inkscape.
+- **"Near minimum size" means shorter than 2 times min_feature_mm (2 mm).** Under 1 mm is already removed; 1 to 2 mm is stitched but may not read.
+- **"Too many trims" means trims add more than 25% to the sewing time, counting a trim as 120 stitches.** Sources put a trim at 3 to 12 seconds, and 120 stitches is a common rule of thumb. Time is what trims cost a shop.
+- **"Too many colors" says whether colors were merged (flat art) or reduced (photo).** The next step differs: pick which colors matter, or check the photo still reads.

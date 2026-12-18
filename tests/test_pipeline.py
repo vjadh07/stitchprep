@@ -35,6 +35,16 @@ GOLDEN_STITCH_TYPES = {  # (fill, running stitch)
     "photo.jpg": (21, 0),
 }
 LOGO_SHAPES_PER_COLOR = [3, 3, 1, 2]
+
+# What Ink/Stitch 3.3.0 made of each output (stitches, trims), read from its CSV export
+# on 2026-12-17 (docs/stitch-tests.md). The estimate must stay within 10% of these.
+INKSTITCH_COUNTS = {
+    "logo.png": (8490, 2),
+    "lineart.png": (1001, 4),
+    "text.png": (1379, 38),
+    "gradient.png": (9666, 0),
+    "photo.jpg": (11838, 12),
+}
 WHITE = (255, 255, 255)
 NAVY = (29, 43, 83)
 
@@ -222,6 +232,53 @@ def test_lineart_at_50_mm_traces_every_running_line_in_one_piece():
 
     assert runs
     assert all(len(shape.params.route.geoms) == 1 for shape in runs)
+
+
+@pytest.mark.parametrize("name, counts", INKSTITCH_COUNTS.items())
+def test_estimate_and_trims_match_what_ink_stitch_made(results, name, counts):
+    stitches, trims = counts
+    estimate = results[name].estimate
+
+    assert estimate.trims == trims
+    assert estimate.total == pytest.approx(stitches, rel=0.10)
+
+
+def test_logo_is_stitched_background_first(results):
+    layers = results["logo.png"].layers
+
+    assert _delta_e(layers[0].color, NAVY) < 3
+    assert layers[0].shapes[0].area.area == max(s.area.area for s in layers[0].shapes)
+
+
+def test_logo_capped_to_fewer_colors_keeps_colors_from_the_logo(results):
+    capped = prepare(FIXTURES / "logo.png", Config(max_colors=3))
+    drawn = results["logo.png"].palette
+
+    assert len(capped.palette) == 3
+    for color in capped.palette:
+        assert min(_delta_e(color, original) for original in drawn) < 3
+
+
+@pytest.mark.parametrize(
+    "name, kinds",
+    [
+        ("logo.png", {"satin candidates"}),
+        ("lineart.png", {"satin candidates", "too many trims"}),
+        ("text.png", {"near minimum size", "satin candidates", "too many trims"}),
+        ("gradient.png", {"too many colors"}),
+        ("photo.jpg", {"too many colors", "satin candidates"}),
+    ],
+)
+def test_report_warnings(results, name, kinds):
+    assert {warning.kind for warning in results[name].report.warnings} == kinds
+
+
+def test_report_names_a_thread_for_every_color(results):
+    for result in results.values():
+        assert [line.color for line in result.report.colors] == [
+            "#{:02x}{:02x}{:02x}".format(*color) for color in result.palette
+        ]
+        assert all(line.thread for line in result.report.colors)
 
 
 def test_bytes_and_path_give_the_same_result():

@@ -18,7 +18,12 @@ CONFIG = Config()
 
 def _quantized(labels: np.ndarray, palette=(BLUE, RED)) -> Quantized:
     return Quantized(
-        labels=labels.astype(np.int16), palette=palette, background=None, px_per_mm=10.0
+        labels=labels.astype(np.int16),
+        palette=palette,
+        background=None,
+        px_per_mm=10.0,
+        colors_found=len(palette),
+        is_flat_art=True,
     )
 
 

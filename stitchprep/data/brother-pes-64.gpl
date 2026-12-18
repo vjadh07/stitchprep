@@ -1,0 +1,94 @@
+GIMP Palette
+Name: Brother PES 64
+Columns: 4
+# The thread colors PES and PEC machine files use, with their Brother thread names.
+# The number after PES is the color's slot in the file format, not a catalog number.
+# Slot 64, "Applique", is left out: it marks applique fabric, not a thread.
+#
+# Colors and names from pyembroidery, pyembroidery/EmbThreadPec.py at commit c16d1b4
+# (https://github.com/EmbroidePy/pyembroidery), used under its MIT license:
+#
+# MIT License
+#
+# Copyright (c) 2018
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+ 14  31 124	Prussian Blue (PES 1)
+ 10  85 163	Blue (PES 2)
+  0 135 119	Teal Green (PES 3)
+ 75 107 175	Cornflower Blue (PES 4)
+237  23  31	Red (PES 5)
+209  92   0	Reddish Brown (PES 6)
+145  54 151	Magenta (PES 7)
+228 154 203	Light Lilac (PES 8)
+145  95 172	Lilac (PES 9)
+158 214 125	Mint Green (PES 10)
+232 169   0	Deep Gold (PES 11)
+254 186  53	Orange (PES 12)
+255 255   0	Yellow (PES 13)
+112 188  31	Lime Green (PES 14)
+186 152   0	Brass (PES 15)
+168 168 168	Silver (PES 16)
+125 111   0	Russet Brown (PES 17)
+255 255 179	Cream Brown (PES 18)
+ 79  85  86	Pewter (PES 19)
+  0   0   0	Black (PES 20)
+ 11  61 145	Ultramarine (PES 21)
+119   1 118	Royal Purple (PES 22)
+ 41  49  51	Dark Gray (PES 23)
+ 42  19   1	Dark Brown (PES 24)
+246  74 138	Deep Rose (PES 25)
+178 118  36	Light Brown (PES 26)
+252 187 197	Salmon Pink (PES 27)
+254  55  15	Vermilion (PES 28)
+240 240 240	White (PES 29)
+106  28 138	Violet (PES 30)
+168 221 196	Seacrest (PES 31)
+ 37 132 187	Sky Blue (PES 32)
+254 179  67	Pumpkin (PES 33)
+255 243 107	Cream Yellow (PES 34)
+208 166  96	Khaki (PES 35)
+209  84   0	Clay Brown (PES 36)
+102 186  73	Leaf Green (PES 37)
+ 19  74  70	Peacock Blue (PES 38)
+135 135 135	Gray (PES 39)
+216 204 198	Warm Gray (PES 40)
+ 67  86   7	Dark Olive (PES 41)
+253 217 222	Flesh Pink (PES 42)
+249 147 188	Pink (PES 43)
+  0  56  34	Deep Green (PES 44)
+178 175 212	Lavender (PES 45)
+104 106 176	Wisteria Violet (PES 46)
+239 227 185	Beige (PES 47)
+247  56 102	Carmine (PES 48)
+181  75 100	Amber Red (PES 49)
+ 19  43  26	Olive Green (PES 50)
+199   1  86	Dark Fuchsia (PES 51)
+254 158  50	Tangerine (PES 52)
+168 222 235	Light Blue (PES 53)
+  0 103  62	Emerald Green (PES 54)
+ 78  41 144	Purple (PES 55)
+ 47 126  32	Moss Green (PES 56)
+255 204 204	Flesh Pink (PES 57)
+255 217  17	Harvest Gold (PES 58)
+  9  91 166	Electric Blue (PES 59)
+240 249 112	Lemon Yellow (PES 60)
+227 243  91	Fresh Green (PES 61)
+255 153   0	Orange (PES 62)
+255 240 141	Cream Yellow (PES 63)

@@ -1,4 +1,5 @@
 import argparse
+import json
 import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -42,8 +43,11 @@ def test_writes_the_svg_and_prints_a_summary(capsys, tmp_path):
     assert "80 x 80 mm" in printed
     assert "4 of max 4" in printed
     assert "fill, 0 running stitch" in printed
-    assert "satin " in printed
+    assert "satin candidate" in printed
     assert "rules " in printed
+    assert "stitches (estimate)" in printed
+    assert "Brother PES 64" in printed
+    assert "warnings " in printed
     assert f"wrote {out}" in printed
 
 
@@ -55,12 +59,50 @@ def test_output_defaults_to_input_name_with_svg_extension(tmp_path):
     assert (tmp_path / "art.svg").is_file()
 
 
-def test_report_flag_says_it_is_not_built_yet(capsys, tmp_path):
-    code = main([str(LOGO), "-o", str(tmp_path / "out.svg"), "--report", str(tmp_path / "r.json")])
+def test_report_flag_writes_the_json_report(capsys, tmp_path):
+    report = tmp_path / "r.json"
 
+    code = main([str(LOGO), "-o", str(tmp_path / "out.svg"), "--report", str(report)])
+
+    data = json.loads(report.read_text(encoding="utf-8"))
     assert code == 0
-    assert "M4" in capsys.readouterr().out
-    assert not (tmp_path / "r.json").exists()
+    assert data["estimated_stitches"] > 0
+    assert len(data["colors"]) == 4
+    assert f"wrote {report}" in capsys.readouterr().out
+
+
+def test_threads_flag_matches_against_your_own_chart(tmp_path):
+    chart = tmp_path / "mine.gpl"
+    chart.write_text("GIMP Palette\nName: My threads\n0 0 128 Navy 1\n255 255 255 White 2\n")
+    report = tmp_path / "r.json"
+
+    code = main([str(LOGO), "-o", str(tmp_path / "out.svg"), "--threads", str(chart),
+                 "--report", str(report)])
+
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert code == 0
+    assert data["thread_chart"] == "My threads"
+    assert {line["thread"] for line in data["colors"]} <= {"Navy 1", "White 2"}
+
+
+def test_a_bad_thread_chart_is_reported_cleanly(capsys, tmp_path):
+    chart = tmp_path / "threads.csv"
+    chart.write_text("R,G,B,Name\n")
+
+    code = main([str(LOGO), "-o", str(tmp_path / "out.svg"), "--threads", str(chart)])
+
+    assert code == 2
+    assert "GIMP Palette" in capsys.readouterr().err
+    assert not (tmp_path / "out.svg").exists()
+
+
+def test_unwritable_report_is_reported_cleanly(capsys, tmp_path):
+    report = tmp_path / "no_such_folder" / "r.json"
+
+    code = main([str(LOGO), "-o", str(tmp_path / "out.svg"), "--report", str(report)])
+
+    assert code == 2
+    assert "could not write" in capsys.readouterr().err
 
 
 def test_missing_input_file_is_an_error(capsys, tmp_path):

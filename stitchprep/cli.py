@@ -6,15 +6,13 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from collections import Counter
 from pathlib import Path
 
 from stitchprep import __version__
-from stitchprep.core.colors import to_hex
 from stitchprep.core.config import Config, ConfigError
 from stitchprep.core.io_raster import ArtworkError
-from stitchprep.core.pipeline import PrepareResult, prepare
-from stitchprep.core.rules import StitchType
+from stitchprep.core.pipeline import prepare
+from stitchprep.core.report import summary, to_json
 
 SUPPORTED_INPUTS = (".png", ".jpg", ".jpeg")
 EXIT_OK = 0
@@ -62,9 +60,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="hoop size in mm as WIDTHxHEIGHT (default: 100x100)",
     )
     parser.add_argument(
+        "--threads",
+        type=Path,
+        help="thread chart to match colors against, as a GIMP .gpl file "
+        "(default: the bundled Brother PES chart)",
+    )
+    parser.add_argument(
         "-o", "--output", type=Path, help="SVG to write (default: input name with .svg)"
     )
-    parser.add_argument("--report", type=Path, help="JSON report to write (coming in M4)")
+    parser.add_argument("--report", type=Path, help="JSON report to write")
     return parser
 
 
@@ -81,21 +85,27 @@ def main(argv: list[str] | None = None) -> int:
             max_colors=args.colors,
             hoop_width_mm=args.hoop[0],
             hoop_height_mm=args.hoop[1],
+            thread_chart=args.threads,
         )
         result = prepare(args.input, config)
     except (ConfigError, ArtworkError) as error:
         return _fail(str(error))
 
     output = args.output or args.input.with_suffix(".svg")
-    try:
-        output.write_text(result.svg, encoding="utf-8")
-    except OSError as error:
-        return _fail(f"could not write {output}: {error.strerror}")
-
-    _print_summary(args.input, config, result)
-    print(f"wrote {output}")
+    written = [(output, result.svg)]
     if args.report:
-        print("note: --report is not built yet (coming in M4), so no report was written.")
+        written.append((args.report, to_json(result.report)))
+    for path, text in written:
+        problem = _write(path, text)
+        if problem:
+            return _fail(problem)
+
+    print(f"stitchprep {__version__}")
+    print(f"  input       {args.input}")
+    for line in summary(result.report):
+        print(line)
+    for path, _ in written:
+        print(f"wrote {path}")
     return EXIT_OK
 
 
@@ -107,35 +117,12 @@ def _input_problem(path: Path) -> str | None:
     return None
 
 
-def _print_summary(source: Path, config: Config, result: PrepareResult) -> None:
-    colors = " ".join(to_hex(color) for color in result.palette)
-    background = (
-        f"{to_hex(result.background)}, left unstitched" if result.background else "none removed"
-    )
-    shapes = [shape for layer in result.layers for shape in layer.shapes]
-    stitches = Counter(shape.stitch for shape in shapes)
-    satin = sum(shape.satin_candidate for shape in shapes)
-    specks = sum(1 for removal in result.removals if removal.reason == "speck")
-    actions = Counter(change.action for change in result.changes)
-    print(f"stitchprep {__version__}")
-    print(f"  input       {source}")
-    print(
-        f"  size        {result.width_mm:g} x {result.height_mm:g} mm "
-        f"(hoop {config.hoop_width_mm:g} x {config.hoop_height_mm:g} mm)"
-    )
-    print(f"  colors      {len(result.palette)} of max {config.max_colors}: {colors}")
-    print(f"  background  {background}")
-    print(
-        f"  shapes      {len(shapes)}: {stitches[StitchType.FILL]} fill, "
-        f"{stitches[StitchType.RUNNING]} running stitch"
-    )
-    fills = "fill" if satin == 1 else "fills"
-    print(f"  satin       {satin} long narrow {fills} (satin comes later)")
-    print(f"  cleanup     {specks} specks removed")
-    print(
-        f"  rules       {actions['removed']} removed, {actions['merged']} merged into a "
-        "neighbor (too small or too thin)"
-    )
+def _write(path: Path, text: str) -> str | None:
+    try:
+        path.write_text(text, encoding="utf-8")
+    except OSError as error:
+        return f"could not write {path}: {error.strerror}"
+    return None
 
 
 def _fail(message: str) -> int:

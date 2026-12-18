@@ -19,8 +19,14 @@ Commands, with `EXT` set to Inkscape's extensions folder:
 ```
 inkscape out.svg --export-extension=org.inkstitch.output.dst --export-filename=out.dst
 inkscape out.svg --export-extension=org.inkstitch.output.pes --export-filename=out.pes
+inkscape out.svg --export-extension=org.inkstitch.output.csv --export-filename=out.csv
 "$EXT/inkstitch.app/Contents/MacOS/inkstitch" --extension=png_realistic --dpi=300 out.svg > out.png
 ```
+
+The CSV export lists every stitch and command, with totals at the top
+(`COMMAND_STITCH`, `COMMAND_TRIM`, and so on).
+
+### M3: the first Ink/Stitch file
 
 2026-12-17, Inkscape 1.4.4, Ink/Stitch 3.3.0, macOS:
 
@@ -35,3 +41,19 @@ inkscape out.svg --export-extension=org.inkstitch.output.pes --export-filename=o
 No file needed a manual edit and no export reported an error. In the text image,
 Ink/Stitch joins running stitches less than 3 mm apart with a plain stitch, so a few
 letters are linked by a thread (m to a, e to i, n to s). Trims come in M4.
+
+### M4: stitch order, trims and the estimate
+
+2026-12-17, same setup. Ink/Stitch's numbers come from its CSV export; the report's
+from `--report`.
+
+| Design | Ink/Stitch stitches | Report estimate | Off by | Ink/Stitch trims | Report trims | DST | PES | Render |
+| ------ | ------------------- | --------------- | ------ | ---------------- | ------------ | --- | --- | ------ |
+| logo | 8490 | 8575 | +1.0% | 2 | 2 | ok | ok | ok |
+| lineart | 1001 | 1097 | +9.6% | 4 | 4 | ok | ok | ok |
+| text | 1379 | 1254 | -9.1% | 38 | 38 | ok | ok | ok, no travel threads between letters |
+| gradient | 9666 | 9645 | -0.2% | 0 | 0 | ok | ok | ok |
+| photo | 11838 | 11444 | -3.3% | 12 | 12 | ok | ok | ok |
+
+Color changes matched on all five too. The spec's formula (fill area / (row spacing x
+stitch length) + running length / stitch length) gave 3223 for the logo, 62% under.

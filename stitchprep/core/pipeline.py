@@ -10,10 +10,14 @@ from pathlib import Path
 from stitchprep.core.cleanup import Removal, remove_specks
 from stitchprep.core.colors import RGB, quantize
 from stitchprep.core.config import Config
+from stitchprep.core.estimate import StitchEstimate, estimate
 from stitchprep.core.inkstitch_out import write_svg
 from stitchprep.core.io_raster import load_raster
+from stitchprep.core.order import order_shapes
 from stitchprep.core.params import assign_params
+from stitchprep.core.report import Report, build_report
 from stitchprep.core.rules import Change, StitchLayer, apply_rules
+from stitchprep.core.threads import load_chart
 from stitchprep.core.vectorize import vectorize
 
 
@@ -22,20 +26,38 @@ class PrepareResult:
     svg: str
     width_mm: float
     height_mm: float
-    palette: tuple[RGB, ...]  # thread colors still in the design, largest area first
+    palette: tuple[RGB, ...]  # thread colors still in the design, in stitch order
     background: RGB | None  # plain background left unstitched, if one was found
-    layers: tuple[StitchLayer, ...]  # shapes per thread color, in mm, with stitch settings
+    layers: tuple[StitchLayer, ...]  # shapes per thread color in stitch order, with settings
     removals: tuple[Removal, ...]  # specks cleanup took out of the image
     changes: tuple[Change, ...]  # shapes the rules removed or merged, and why
+    estimate: StitchEstimate  # estimated stitches, trims and color changes
+    report: Report  # everything above in report form, plus warnings
 
 
 def prepare(source: Path | str | bytes, config: Config | None = None) -> PrepareResult:
     config = config or Config()
+    chart = load_chart(config.thread_chart)  # first, so a bad chart fails before heavy work
     raster = load_raster(source, config)
-    cleaned, removals = remove_specks(quantize(raster, config), config)
+    quantized = quantize(raster, config)
+    cleaned, removals = remove_specks(quantized, config)
     canvas = (raster.width_mm, raster.height_mm)
     classified, changes = apply_rules(vectorize(cleaned, config), canvas, config)
-    layers = assign_params(classified, config)
+    layers = order_shapes(assign_params(classified, config), config)
+    stitches = estimate(layers)
+    report = build_report(
+        layers,
+        stitches,
+        chart,
+        config,
+        size_mm=canvas,
+        background=cleaned.background,
+        speck_palette=quantized.palette,
+        removals=removals,
+        changes=changes,
+        colors_found=quantized.colors_found,
+        is_flat_art=quantized.is_flat_art,
+    )
     return PrepareResult(
         svg=write_svg(layers, raster.width_mm, raster.height_mm),
         width_mm=raster.width_mm,
@@ -45,4 +67,6 @@ def prepare(source: Path | str | bytes, config: Config | None = None) -> Prepare
         layers=layers,
         removals=removals,
         changes=changes,
+        estimate=stitches,
+        report=report,
     )

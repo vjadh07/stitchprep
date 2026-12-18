@@ -2,7 +2,14 @@
 
 Steps: find a plain background, run k-means in LAB (where distance matches how
 different colors look), merge near-duplicates, drop "fringe" colors that only exist
-on blended edges, remove the background, and cap the count at max_colors."""
+on blended edges, remove the background, and cap the count at max_colors.
+
+k-means first looks for up to FIND_COLORS colors. If the artwork is flat (almost
+every pixel is one of a few colors, like a logo), those are its real colors, and the
+cap merges the closest pairs by giving the smaller color the bigger one's thread.
+Asking k-means for fewer colors than a logo has would average two of them into a new
+color that is not in the artwork. A photo or gradient has no real colors to keep, so
+there k-means picks the max_colors averages that stay closest to the artwork."""
 
 from __future__ import annotations
 
@@ -30,6 +37,14 @@ BG_MATCH_DELTA_E = 10.0
 # A color whose pixels are almost all on an edge (under 10% interior) is a blend, not a thread.
 FRINGE_INTERIOR_SHARE = 0.1
 
+# k-means looks for at least this many colors before the max_colors cap, so the cap
+# picks from colors that are really in the artwork.
+FIND_COLORS = 12
+
+# Artwork is flat when the typical pixel is closer than this to its color. A CIE76
+# delta E of 2.3 is about the smallest color difference people can see.
+FLAT_MEDIAN_DELTA_E = 2.3
+
 
 @dataclass(frozen=True)
 class Quantized:
@@ -37,6 +52,8 @@ class Quantized:
     palette: tuple[RGB, ...]  # thread colors, largest area first
     background: RGB | None  # plain background that was left unstitched, if any
     px_per_mm: float
+    colors_found: int  # thread colors in the artwork before the max_colors cap
+    is_flat_art: bool  # a few flat colors (a logo), not a photo or gradient
 
 
 def quantize(raster: Raster, config: Config) -> Quantized:
@@ -44,14 +61,18 @@ def quantize(raster: Raster, config: Config) -> Quantized:
         raise ArtworkError("The artwork is fully transparent, so there is nothing to stitch.")
 
     lab = rgb2lab(raster.rgb)
-    background = _find_background(lab, raster.opaque) if config.remove_background else None
-    extra_for_background = 1 if background is not None else 0
+    found_background = (
+        _find_background(lab, raster.opaque) if config.remove_background else None
+    )
+    extra_for_background = 1 if found_background is not None else 0
 
-    centers = _kmeans(lab[raster.opaque], config.max_colors + extra_for_background)
-    labels = _assign(lab, raster.opaque, centers)
-    centers, labels = _merge_similar(centers, labels, config.color_merge_delta_e)
-    centers, labels = _drop_fringe(centers, labels, lab)
-    centers, labels, background = _remove_background(centers, labels, background)
+    k = max(config.max_colors, FIND_COLORS) + extra_for_background
+    centers, labels, background = _reduce(lab, raster.opaque, found_background, k, config)
+    colors_found = len(centers)
+    is_flat_art = _is_flat(lab, labels, centers)
+    if colors_found > config.max_colors and not is_flat_art:
+        k = config.max_colors + extra_for_background
+        centers, labels, background = _reduce(lab, raster.opaque, found_background, k, config)
     centers, labels = _cap_colors(centers, labels, config.max_colors)
 
     if len(centers) == 0:
@@ -65,7 +86,29 @@ def quantize(raster: Raster, config: Config) -> Quantized:
         palette=tuple(_to_rgb(center) for center in centers),
         background=_to_rgb(background) if background is not None else None,
         px_per_mm=raster.px_per_mm,
+        colors_found=colors_found,
+        is_flat_art=is_flat_art,
     )
+
+
+def _reduce(
+    lab: np.ndarray, opaque: np.ndarray, background: np.ndarray | None, k: int, config: Config
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    """k-means into k colors, then merge near-duplicates, drop edge blends, and take
+    out the background. Returns the colors, the label image, and the background."""
+    centers = _kmeans(lab[opaque], k)
+    labels = _assign(lab, opaque, centers)
+    centers, labels = _merge_similar(centers, labels, config.color_merge_delta_e)
+    centers, labels = _drop_fringe(centers, labels, lab)
+    return _remove_background(centers, labels, background)
+
+
+def _is_flat(lab: np.ndarray, labels: np.ndarray, centers: np.ndarray) -> bool:
+    stitched = labels >= 0
+    if not stitched.any():
+        return True
+    error = np.linalg.norm(lab[stitched] - centers[labels[stitched]], axis=1)
+    return float(np.median(error)) < FLAT_MEDIAN_DELTA_E
 
 
 def _find_background(lab: np.ndarray, opaque: np.ndarray) -> np.ndarray | None:
@@ -196,9 +239,15 @@ def _remove_background(
 def _cap_colors(
     centers: np.ndarray, labels: np.ndarray, max_colors: int
 ) -> tuple[np.ndarray, np.ndarray]:
+    """Merge the two closest colors until max_colors are left. The smaller one takes
+    the bigger one's thread, so no new color is made up."""
     while len(centers) > max_colors:
         i, j, _ = _closest_pair(centers)
-        centers, labels = _merge_pair(centers, labels, i, j)
+        counts = _counts(labels, len(centers))
+        keep, drop = (i, j) if counts[i] >= counts[j] else (j, i)
+        relabeled = np.where(labels == drop, keep, labels)
+        kept = [c for c in range(len(centers)) if c != drop]
+        centers, labels = _compact(centers, relabeled, kept)
     return centers, labels
 
 

@@ -5,7 +5,8 @@ Inkscape layer. Fills are filled paths, one path per shape with its holes as ext
 subpaths, because Ink/Stitch reads the biggest subpath as the outline and every other
 one as a hole. Running stitches are stroked paths along their route: one continuous
 line per connected piece, because Ink/Stitch joins separate subpaths with a straight
-stitch.
+stitch. Shapes come in stitch order (order.py), and a trim it asked for is written on
+the shape's last path.
 
 Every Ink/Stitch attribute and the namespace were checked against the Ink/Stitch
 source. Names, values, and links to the source lines are in docs/inkstitch-attributes.md."""
@@ -91,6 +92,8 @@ def _write_layer(root: ET.Element, color_number: int, layer: StitchLayer) -> Non
                 "style": _style(shape, color),
                 **settings,
             }
+            if shape.params.trim_after and part_number == len(drawings):
+                attributes[_inkstitch("trim_after")] = "true"
             ET.SubElement(group, _svg("path"), attributes)
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from pathlib import Path
 
 
 class ConfigError(ValueError):
@@ -69,6 +70,15 @@ class Config:
     # default, because our lines are mostly small lettering and fine detail.
     running_stitch_length_mm: float = 2.0
 
+    # Cut the thread after a shape when the jump to the next shape of the same color is
+    # longer than this. Shorter jumps are sewn as one plain stitch, which shows as a
+    # thread on bare fabric, so this is kept short.
+    trim_jump_mm: float = 1.0
+
+    # Thread chart (a GIMP .gpl file, like the brand charts Ink/Stitch ships) used to
+    # name the nearest real thread for each color. None uses the bundled Brother PES chart.
+    thread_chart: Path | str | None = None
+
     def __post_init__(self) -> None:
         _check_positive_numbers(self)
         _check_max_colors(self.max_colors)
@@ -77,6 +87,7 @@ class Config:
         _check_fits_hoop(self)
         _check_width_thresholds(self)
         _check_underlay_inset(self)
+        _check_thread_chart(self.thread_chart)
 
 
 _POSITIVE_FIELDS = (
@@ -95,6 +106,7 @@ _POSITIVE_FIELDS = (
     "fill_stitch_length_mm",
     "fill_underlay_inset_mm",
     "running_stitch_length_mm",
+    "trim_jump_mm",
 )
 
 
@@ -146,3 +158,9 @@ def _check_underlay_inset(config: Config) -> None:
             f"({config.fill_underlay_inset_mm:g} >= {config.fill_inset_mm:g}), "
             "or the underlay could vanish from the thinnest fills."
         )
+
+
+def _check_thread_chart(value: object) -> None:
+    # The file itself is read when the design is prepared (threads.load_chart).
+    if value is not None and not isinstance(value, (str, Path)):
+        raise ConfigError(f"thread_chart must be a file path or None, got {value!r}.")

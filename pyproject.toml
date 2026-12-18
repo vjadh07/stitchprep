@@ -26,5 +26,8 @@ stitchprep = "stitchprep.cli:main"
 [tool.setuptools.packages.find]
 include = ["stitchprep*"]
 
+[tool.setuptools.package-data]
+stitchprep = ["data/*.gpl"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

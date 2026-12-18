@@ -44,6 +44,12 @@ The second link is where the setting is defined, with its default.
 | `inkstitch:stroke_method` | Stroke type | `running_stitch` | `running_stitch` | [tags.py#L126](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/svg/tags.py#L126), [stroke.py#L77](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/elements/stroke.py#L77), [stroke.py#L85](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/elements/stroke.py#L85) |
 | `inkstitch:running_stitch_length_mm` | Stitch length along the line | 2 | 2.5 | [tags.py#L129](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/svg/tags.py#L129), [stroke.py#L155](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/elements/stroke.py#L155) |
 
+## Trim attribute (on any path that needs a trim after it)
+
+| Attribute | What it does | Our value | Ink/Stitch default | Source lines |
+| --------- | ------------ | --------- | ------------------ | ------------ |
+| `inkstitch:trim_after` | Lock stitches and a thread cut after this shape | `true` when the jump to the next shape of the same color is over `trim_jump_mm`; left out otherwise | off | [tags.py#L195](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/svg/tags.py#L195), [element.py#L455](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/elements/element.py#L455), [stitch_plan.py#L91](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/stitch_plan/stitch_plan.py#L91), [stitch_plan.py#L97](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/stitch_plan/stitch_plan.py#L97) |
+
 ## Document attributes
 
 | Attribute or element | Where | What it does | Our value | Source line |
@@ -84,3 +90,13 @@ The second link is where the setting is defined, with its default.
   [stitch_plan.py#L32](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/stitch_plan/stitch_plan.py#L32),
   [stitch_plan.py#L71](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/stitch_plan/stitch_plan.py#L71),
   [settings.py#L11](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/utils/settings.py#L11)
+- A fill starts at its point nearest the last stitch of the shape before it, and ends
+  at its point nearest the next shape. So the jump after a fill is the gap between the
+  two shapes, and stitch order decides it.
+  [fill_stitch.py#L1021](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/elements/fill_stitch.py#L1021),
+  [fill_stitch.py#L1032](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/elements/fill_stitch.py#L1032),
+  [element.py#L784](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/elements/element.py#L784)
+- A running stitch starts at the first point of its path and ignores where the needle
+  is, so we turn each path to start at its end nearest the needle.
+  [stroke.py#L735](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/elements/stroke.py#L735),
+  [element.py#L657](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/elements/element.py#L657)

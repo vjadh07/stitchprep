@@ -21,6 +21,7 @@ POSITIVE_FIELDS = [
     "fill_stitch_length_mm",
     "fill_underlay_inset_mm",
     "running_stitch_length_mm",
+    "trim_jump_mm",
 ]
 
 
@@ -55,6 +56,20 @@ def test_m3_stitch_defaults():
     assert config.fill_underlay is True
     assert config.fill_underlay_inset_mm == 0.4
     assert config.running_stitch_length_mm == 2.0
+
+
+def test_m4_defaults():
+    config = Config()
+
+    assert config.trim_jump_mm == 1.0
+    assert config.thread_chart is None
+
+
+def test_thread_chart_must_be_a_path():
+    assert Config(thread_chart="threads.gpl").thread_chart == "threads.gpl"
+
+    with pytest.raises(ConfigError, match="thread_chart"):
+        Config(thread_chart=42)
 
 
 def test_config_cannot_be_changed_after_creation():

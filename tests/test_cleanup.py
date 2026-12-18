@@ -13,7 +13,14 @@ CONFIG = Config()
 
 
 def _quantized(labels: np.ndarray, palette=(BLUE, RED)) -> Quantized:
-    return Quantized(labels=labels, palette=palette, background=None, px_per_mm=10.0)
+    return Quantized(
+        labels=labels,
+        palette=palette,
+        background=None,
+        px_per_mm=10.0,
+        colors_found=len(palette),
+        is_flat_art=True,
+    )
 
 
 def test_small_speck_is_absorbed_by_the_color_around_it():

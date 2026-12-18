@@ -32,12 +32,14 @@ class FillParams:
     underlay: bool
     underlay_angle_deg: int  # underlay rows, at right angles to the top rows
     underlay_inset_mm: float
+    trim_after: bool = False  # cut the thread after this shape (set by order.py)
 
 
 @dataclass(frozen=True)
 class RunningParams:
     stitch_length_mm: float
     route: MultiLineString  # the needle's path, one continuous line per connected piece
+    trim_after: bool = False  # cut the thread after this shape (set by order.py)
 
 
 StitchParams = FillParams | RunningParams

@@ -63,15 +63,58 @@ def test_edge_blend_pixels_go_to_a_real_color():
     assert len(np.unique(result.labels)) == 3
 
 
-def test_never_more_than_max_colors():
+def _ramp() -> np.ndarray:
+    """A smooth color ramp, like a gradient or a photo: no flat colors at all."""
     hue = np.linspace(0, 1, 300)
     rgb = np.stack([hue * 255, (1 - hue) * 255, np.full(300, 128)], axis=-1)
-    rgb = np.broadcast_to(rgb, (200, 300, 3))
+    return np.broadcast_to(rgb, (200, 300, 3))
 
-    result = quantize(_raster(rgb), dataclasses.replace(KEEP_BG, max_colors=4))
+
+def test_never_more_than_max_colors():
+    result = quantize(_raster(_ramp()), dataclasses.replace(KEEP_BG, max_colors=4))
 
     assert 2 <= len(result.palette) <= 4
     assert result.labels.max() == len(result.palette) - 1
+
+
+def _three_stripes() -> np.ndarray:
+    """Red, green and blue, from widest to narrowest."""
+    rgb = np.zeros((100, 300, 3), dtype=float)
+    rgb[:, :150] = RED
+    rgb[:, 150:250] = GREEN
+    rgb[:, 250:] = BLUE
+    return rgb
+
+
+def test_capping_keeps_colors_from_the_artwork_instead_of_blending_them():
+    result = quantize(_raster(_three_stripes()), dataclasses.replace(KEEP_BG, max_colors=2))
+
+    assert len(result.palette) == 2
+    for color in result.palette:
+        assert min(_delta_e(color, original) for original in (RED, GREEN, BLUE)) < 3
+
+
+def test_capping_gives_the_smaller_color_the_bigger_ones_thread():
+    result = quantize(_raster(_three_stripes()), dataclasses.replace(KEEP_BG, max_colors=1))
+
+    assert len(result.palette) == 1
+    assert _delta_e(result.palette[0], RED) < 3
+
+
+def test_remembers_how_many_colors_the_artwork_had_before_the_cap():
+    capped = quantize(_raster(_three_stripes()), dataclasses.replace(KEEP_BG, max_colors=2))
+    uncapped = quantize(_raster(_three_stripes()), KEEP_BG)
+
+    assert capped.colors_found == 3
+    assert uncapped.colors_found == 3
+
+
+def test_flat_artwork_is_told_apart_from_a_photo_or_gradient():
+    flat = quantize(_raster(_three_stripes()), KEEP_BG)
+    smooth = quantize(_raster(_ramp()), KEEP_BG)
+
+    assert flat.is_flat_art
+    assert not smooth.is_flat_art
 
 
 def test_plain_background_is_removed_everywhere_even_inside_shapes():

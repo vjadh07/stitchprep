@@ -1,3 +1,4 @@
+import dataclasses
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -48,6 +49,10 @@ LAYERS = (
 )
 LINE = MultiLineString([[(50, 50.2), (60, 50.2)]])
 RUNNING_LAYERS = (StitchLayer(color=(18, 18, 18), shapes=(running(HAIRLINE, LINE),)),)
+
+
+def trimmed(shape: Shape) -> Shape:
+    return dataclasses.replace(shape, params=dataclasses.replace(shape.params, trim_after=True))
 
 
 def _parse(svg: str) -> ET.Element:
@@ -224,6 +229,29 @@ def test_fill_cut_in_two_by_snapping_becomes_two_paths_with_the_same_settings():
     assert {p.get(f"{INKSTITCH}angle") for p in paths} == {"30"}
 
 
+def test_a_trim_is_written_only_where_order_asked_for_one():
+    layers = (
+        StitchLayer((0, 0, 0), (trimmed(fill(SQUARE)), fill(TRIANGLE))),
+        StitchLayer((9, 9, 9), (trimmed(running(HAIRLINE, LINE)),)),
+    )
+
+    paths = _parse(write_svg(layers, 90.0, 90.0)).findall(f"{SVG}g/{SVG}path")
+
+    assert [p.get(f"{INKSTITCH}trim_after") for p in paths] == ["true", None, "true"]
+
+
+def test_a_fill_split_into_parts_trims_only_after_its_last_part():
+    dumbbell = Polygon(
+        [(0, 0), (4, 0), (4, 1.996), (6, 1.996), (6, 0), (10, 0), (10, 4),
+         (6, 4), (6, 2.004), (4, 2.004), (4, 4), (0, 4)]
+    )
+    svg = write_svg((StitchLayer((0, 0, 0), (trimmed(fill(dumbbell)),)),), 10.0, 10.0)
+
+    paths = _parse(svg).findall(f"{SVG}g/{SVG}path")
+
+    assert [p.get(f"{INKSTITCH}trim_after") for p in paths] == [None, "true"]
+
+
 def test_path_ids_are_unique():
     ids = [p.get("id") for p in _parse(write_svg(LAYERS, 90.0, 90.0)).iter(f"{SVG}path")]
 
@@ -238,7 +266,11 @@ def test_shapes_without_stitch_settings_are_refused():
 
 
 def test_every_ink_stitch_attribute_written_is_recorded_in_the_docs():
-    root = _parse(write_svg(LAYERS + RUNNING_LAYERS, 90.0, 90.0))
+    with_trims = tuple(
+        StitchLayer(layer.color, tuple(trimmed(shape) for shape in layer.shapes))
+        for layer in LAYERS + RUNNING_LAYERS
+    )
+    root = _parse(write_svg(LAYERS + with_trims, 90.0, 90.0))
     written = {
         name.removeprefix(INKSTITCH)
         for element in root.iter()

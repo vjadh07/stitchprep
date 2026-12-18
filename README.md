@@ -11,22 +11,26 @@ stitches and machine files (DST, PES).
 
 ## Status
 
-Early. It turns a PNG or JPG into an SVG at the real stitched size that Ink/Stitch can
-stitch with no manual edits: every shape is a fill or a running stitch and carries its
-Ink/Stitch settings. All five test images export to DST and PES (see
-`docs/stitch-tests.md`). Stitch order and trims come next.
+The engine phase is done. It turns a PNG or JPG into an SVG at the real stitched size
+that Ink/Stitch stitches with no manual edits, in a sensible stitch order with trims,
+plus a report: thread colors with the nearest real thread, what was removed or merged
+and why, a stitch count estimate, and warnings. All five test images export to DST and
+PES, and the estimate is within 10% of Ink/Stitch's real count (see
+`docs/stitch-tests.md`). Nothing has been stitched on a machine yet.
 
 - [x] M0: repo, config, CLI skeleton, test images
 - [x] M1: image in, cleaned vector SVG out at the right physical size
 - [x] M2: rules (remove tiny details, fill vs running stitch)
 - [x] M3: SVG that Ink/Stitch can stitch with no manual edits
-- [ ] M4: stitch order, stitch count estimate, full report
+- [x] M4: stitch order, stitch count estimate, full report
 
-## How it works so far
+## How it works
 
 1. Load the image and resize it to its real size (10 pixels per mm).
 2. Find a plain background and leave it unstitched.
-3. Reduce to a few thread colors (k-means in LAB color space).
+3. Reduce to a few thread colors (k-means in LAB color space). If a logo has more
+   colors than allowed, the closest ones merge into real colors from the logo, never
+   into a new blend.
 4. Remove specks too small to stitch.
 5. Trace each color into shapes in millimeters.
 6. Decide how each shape is stitched:
@@ -38,8 +42,11 @@ Ink/Stitch settings. All five test images export to DST and PES (see
 7. Pick stitch settings: fill rows along each shape's long axis, 0.4 mm apart, with an
    underlay at right angles; running stitches 2 mm long, each connected line sewn as
    one unbroken path.
-8. Write an SVG for Ink/Stitch in millimeters: one Inkscape layer per thread color, and
+8. Order the stitching: biggest fills first, one color at a time, nearest shape next.
+   Cut the thread after jumps over 1 mm, unless a later color covers the jump.
+9. Write an SVG for Ink/Stitch in millimeters: one Inkscape layer per thread color, and
    every shape carrying its Ink/Stitch settings.
+10. Estimate the stitch count and write the report.
 
 ## Setup
 
@@ -54,7 +61,7 @@ pip install -e ".[dev]"
 ## Use
 
 ```
-stitchprep input.png --width 90 --colors 6 --hoop 100x100 -o out.svg
+stitchprep input.png --width 90 --colors 6 --hoop 100x100 -o out.svg --report out.json
 ```
 
 Sizes are in mm. Defaults are 90 mm wide, 6 colors, and a 100x100 hoop. It prints a
@@ -62,15 +69,35 @@ short summary:
 
 ```
 stitchprep 0.0.1
-  input       tests/fixtures/text.png
+  input       text.png
   size        90 x 90 mm (hoop 100 x 100 mm)
-  colors      2 of max 6: #151514 #e4552c
+  colors      2 of max 6, nearest threads from Brother PES 64:
+              1 #131313  Black (PES 20)  dE 3.5  about 990 stitches
+              2 #e4552c  Vermilion (PES 28)  dE 4.9  about 260 stitches
   background  #faf6ee, left unstitched
-  shapes      53: 6 fill, 47 running stitch
-  satin       6 long narrow fills (satin comes later)
+  shapes      53: 6 fill, 47 running stitch, 6 satin candidates
+  stitches    about 1,300 stitches (estimate), 38 trims, 1 color change
   cleanup     25 specks removed
   rules       3 removed, 0 merged into a neighbor (too small or too thin)
+  warnings    3:
+              near minimum size: 28 shapes under 2 mm may not show clearly. ...
+              satin candidates: 6 long narrow fills would look better as satin, ...
+              too many trims: 38 trims add about 364% to the sewing time ...
 wrote out.svg
+wrote out.json
+```
+
+`--report` writes the same report as JSON, with every removed or merged shape listed.
+Shape numbers like 1.7 (color 1, shape 7 in stitch order) match the path labels in the
+SVG, so you can find each one in Inkscape.
+
+Thread names come from a thread chart. The default is the 64 colors PES files use, with
+Brother's names. To match against another brand, pass any GIMP palette (`.gpl`) file,
+for example one of the brand charts that come with Ink/Stitch (Madeira, Isacord, and
+many more, in its `palettes` folder):
+
+```
+stitchprep input.png --threads "InkStitch Madeira Polyneon.gpl"
 ```
 
 To see the stitches, open the SVG in [Inkscape](https://inkscape.org) with
@@ -96,4 +123,6 @@ The test images are in `tests/fixtures`. To rebuild them, run
 
 ## License
 
-MIT
+MIT. The bundled thread chart (`stitchprep/data/brother-pes-64.gpl`) comes from
+[pyembroidery](https://github.com/EmbroidePy/pyembroidery) under the MIT license; its
+notice is in the file.
