@@ -17,7 +17,7 @@ from stitchprep.core.order import order_shapes
 from stitchprep.core.params import assign_params
 from stitchprep.core.report import Report, build_report
 from stitchprep.core.rules import Change, StitchLayer, apply_rules
-from stitchprep.core.threads import load_chart
+from stitchprep.core.threads import load_chart, nearest_thread
 from stitchprep.core.vectorize import vectorize
 
 
@@ -45,6 +45,7 @@ def prepare(source: Path | str | bytes, config: Config | None = None) -> Prepare
     classified, changes = apply_rules(vectorize(cleaned, config), canvas, config)
     layers = order_shapes(assign_params(classified, config), config)
     stitches = estimate(layers)
+    threads = tuple(nearest_thread(layer.color, chart).thread for layer in layers)
     report = build_report(
         layers,
         stitches,
@@ -59,7 +60,7 @@ def prepare(source: Path | str | bytes, config: Config | None = None) -> Prepare
         is_flat_art=quantized.is_flat_art,
     )
     return PrepareResult(
-        svg=write_svg(layers, raster.width_mm, raster.height_mm),
+        svg=write_svg(layers, raster.width_mm, raster.height_mm, threads=threads),
         width_mm=raster.width_mm,
         height_mm=raster.height_mm,
         palette=tuple(layer.color for layer in layers),

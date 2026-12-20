@@ -114,7 +114,7 @@ The Ink/Stitch file
 - **Every attribute name comes from the Ink/Stitch v3.3.0 source, linked line by line in `docs/inkstitch-attributes.md`.** The plan says no guessing, and a test fails if the writer uses a name that is not listed there.
 - **Ink/Stitch's code is read, never copied.** It is GPL-3.0 and this repo is MIT. We only use its attribute names and file format, which any file made for it has to use.
 - **The file says it is Ink/Stitch file version 4.** Without it, Ink/Stitch sees our attributes, decides the file is old, asks to update it, and rewrites settings (for example the fill stitch length to 3 mm).
-- **Each thread color is an Inkscape layer named with its number and hex.** Anyone opening the file sees the color blocks right away.
+- **Each thread color is an Inkscape layer named with its number, its thread and the thread's hex.** Anyone opening the file sees the color blocks and which thread to load. (Until the M7 fix below the name was the art's hex.)
 - **Each path is labeled, like "Fill 1.2 (satin candidate)" or "Running stitch 2.3".** Ink/Stitch puts labels in its warnings, so a warning points at a shape you can find.
 - **Paint goes in the `style` attribute, the way Inkscape saves it.** Inkscape's own style tools then work on our shapes like on anything drawn in Inkscape.
 - **Fills are snapped to the 0.01 mm grid as whole shapes, not point by point.** Rounding each point on its own made 2 of 107 fill outlines (the test images at 90, 60 and 50 mm) cross themselves where two edges pass within 0.01 mm, which Ink/Stitch flags as broken.
@@ -204,3 +204,7 @@ Report
 - **"Near minimum size" means shorter than 2 times min_feature_mm (2 mm).** Under 1 mm is already removed; 1 to 2 mm is stitched but may not read.
 - **"Too many trims" means trims add more than 25% to the sewing time, counting a trim as 120 stitches.** Sources put a trim at 3 to 12 seconds, and 120 stitches is a common rule of thumb. Time is what trims cost a shop.
 - **"Too many colors" says whether colors were merged (flat art) or reduced (photo).** The next step differs: pick which colors matter, or check the photo still reads.
+
+## Fixes found in M7
+
+- **The SVG draws every shape in the color of its matched thread, not the art's color.** Ink/Stitch takes a shape's thread from its color: a PES file got the PES thread nearest to the art color by Ink/Stitch's own matching (Dark Gray where the report said Prussian Blue, Clay Brown instead of Vermilion on the logo), and its preview turned the art's #fefeff white into a bright blue, because it caps lightness to keep white visible and that color is fully saturated blue at full lightness (visible_on_white in its lib/threads/color.py). With the thread's own color, the PES slot, the preview and the report all agree.

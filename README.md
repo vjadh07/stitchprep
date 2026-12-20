@@ -44,8 +44,9 @@ PES, and the estimate is within 10% of Ink/Stitch's real count (see
    one unbroken path.
 8. Order the stitching: biggest fills first, one color at a time, nearest shape next.
    Cut the thread after jumps over 1 mm, unless a later color covers the jump.
-9. Write an SVG for Ink/Stitch in millimeters: one Inkscape layer per thread color, and
-   every shape carrying its Ink/Stitch settings.
+9. Write an SVG for Ink/Stitch in millimeters: one Inkscape layer per thread color,
+   drawn in the color of the nearest real thread, and every shape carrying its
+   Ink/Stitch settings.
 10. Estimate the stitch count and write the report.
 
 ## Setup

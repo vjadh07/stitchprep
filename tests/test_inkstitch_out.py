@@ -8,7 +8,9 @@ from shapely.geometry import MultiLineString, Polygon
 
 from stitchprep.core.inkstitch_out import PREVIEW_STROKE_MM, write_svg
 from stitchprep.core.params import FillParams, RunningParams
+from stitchprep.core.colors import to_hex
 from stitchprep.core.rules import Shape, StitchLayer, StitchType
+from stitchprep.core.threads import Thread
 
 SVG = "{http://www.w3.org/2000/svg}"
 INKSTITCH = "{http://inkstitch.org/namespace}"
@@ -68,8 +70,21 @@ def _first_path(svg: str) -> ET.Element:
     return _parse(svg).find(f"{SVG}g/{SVG}path")
 
 
+def _write(layers: tuple[StitchLayer, ...], width_mm: float, height_mm: float) -> str:
+    """write_svg with each layer stitched in a thread of exactly its own color."""
+    threads = tuple(Thread(f"Thread {to_hex(layer.color)}", layer.color) for layer in layers)
+    return write_svg(layers, width_mm, height_mm, threads=threads)
+
+
+# The threads the chart matched to LAYERS: close to the art colors, but not the same.
+THREADS = (
+    Thread("Prussian Blue (PES 1)", (14, 31, 124)),
+    Thread("Vermilion (PES 28)", (254, 55, 15)),
+)
+
+
 def test_document_is_sized_in_millimeters():
-    root = _parse(write_svg(LAYERS, 90.0, 45.5))
+    root = _parse(_write(LAYERS, 90.0, 45.5))
 
     assert root.tag == f"{SVG}svg"
     assert root.get("width") == "90mm"
@@ -78,41 +93,55 @@ def test_document_is_sized_in_millimeters():
 
 
 def test_inkscape_shows_the_document_in_millimeters():
-    view = _parse(write_svg(LAYERS, 90.0, 90.0)).find(f"{SODIPODI}namedview")
+    view = _parse(_write(LAYERS, 90.0, 90.0)).find(f"{SODIPODI}namedview")
 
     assert view.get(f"{INKSCAPE}document-units") == "mm"
 
 
 def test_ink_stitch_file_version_is_set_so_it_skips_its_update_prompt():
-    version = _parse(write_svg(LAYERS, 90.0, 90.0)).find(
+    version = _parse(_write(LAYERS, 90.0, 90.0)).find(
         f"{SVG}metadata/{INKSTITCH}inkstitch_svg_version"
     )
 
     assert version.text == "4"
 
 
-def test_each_thread_color_is_an_inkscape_layer_in_order():
-    groups = _parse(write_svg(LAYERS, 90.0, 90.0)).findall(f"{SVG}g")
+def test_each_thread_color_is_an_inkscape_layer_in_order_named_after_its_thread():
+    groups = _parse(write_svg(LAYERS, 90.0, 90.0, threads=THREADS)).findall(f"{SVG}g")
 
     assert [g.get("id") for g in groups] == ["color-1", "color-2"]
     assert [g.get(f"{INKSCAPE}groupmode") for g in groups] == ["layer", "layer"]
     assert [g.get(f"{INKSCAPE}label") for g in groups] == [
-        "Thread 1 #1d2b53",
-        "Thread 2 #e4572e",
+        "Thread 1 Prussian Blue (PES 1) #0e1f7c",
+        "Thread 2 Vermilion (PES 28) #fe370f",
     ]
     assert len(groups[0].findall(f"{SVG}path")) == 1
     assert len(groups[1].findall(f"{SVG}path")) == 2
 
 
-def test_fills_carry_their_thread_color_and_no_stroke():
-    paths = list(_parse(write_svg(LAYERS, 90.0, 90.0)).iter(f"{SVG}path"))
+def test_fills_carry_their_matched_thread_color_not_the_art_color_and_no_stroke():
+    # Ink/Stitch takes a shape's thread from its color: PES files get the nearest PES
+    # thread to it, and the preview draws it. So the color has to be the matched thread.
+    paths = list(_parse(write_svg(LAYERS, 90.0, 90.0, threads=THREADS)).iter(f"{SVG}path"))
 
-    assert [_style(p)["fill"] for p in paths] == ["#1d2b53", "#e4572e", "#e4572e"]
+    assert [_style(p)["fill"] for p in paths] == ["#0e1f7c", "#fe370f", "#fe370f"]
     assert all(_style(p)["stroke"] == "none" for p in paths)
 
 
+def test_running_stitch_is_stroked_in_its_matched_thread_color():
+    black = (Thread("Black (PES 20)", (0, 0, 0)),)
+    path = _first_path(write_svg(RUNNING_LAYERS, 90.0, 90.0, threads=black))
+
+    assert _style(path)["stroke"] == "#000000"
+
+
+def test_there_must_be_one_thread_per_layer():
+    with pytest.raises(ValueError, match="one thread per layer"):
+        write_svg(LAYERS, 90.0, 90.0, threads=THREADS[:1])
+
+
 def test_fills_carry_ink_stitch_fill_settings():
-    path = _first_path(write_svg(LAYERS, 90.0, 90.0))
+    path = _first_path(_write(LAYERS, 90.0, 90.0))
 
     assert path.get(f"{INKSTITCH}fill_method") == "tatami_fill"
     assert path.get(f"{INKSTITCH}angle") == "30"
@@ -126,14 +155,14 @@ def test_fills_carry_ink_stitch_fill_settings():
 def test_switched_off_underlay_is_written_as_false():
     params = FillParams(0, 0.4, 4.0, False, 90, 0.4)
     shape = Shape(StitchType.FILL, SQUARE, None, 4.0, 4.0, False, params)
-    svg = write_svg((StitchLayer((0, 0, 0), (shape,)),), 10.0, 10.0)
+    svg = _write((StitchLayer((0, 0, 0), (shape,)),), 10.0, 10.0)
 
     assert _first_path(svg).get(f"{INKSTITCH}fill_underlay") == "false"
 
 
 def test_each_fill_is_one_path_with_its_holes_as_extra_subpaths():
     # Ink/Stitch reads the biggest subpath as the outline and every other one as a hole.
-    path = _first_path(write_svg(LAYERS, 90.0, 90.0))
+    path = _first_path(_write(LAYERS, 90.0, 90.0))
 
     assert path.get("d").count("M") == 2
     assert path.get("d").count("Z") == 2
@@ -141,7 +170,7 @@ def test_each_fill_is_one_path_with_its_holes_as_extra_subpaths():
 
 
 def test_running_stitch_is_a_stroked_centerline_with_no_fill():
-    path = _first_path(write_svg(RUNNING_LAYERS, 90.0, 90.0))
+    path = _first_path(_write(RUNNING_LAYERS, 90.0, 90.0))
     style = _style(path)
 
     assert path.get("d") == "M50,50.2 L60,50.2"
@@ -151,7 +180,7 @@ def test_running_stitch_is_a_stroked_centerline_with_no_fill():
 
 
 def test_running_stitch_carries_ink_stitch_stroke_settings():
-    path = _first_path(write_svg(RUNNING_LAYERS, 90.0, 90.0))
+    path = _first_path(_write(RUNNING_LAYERS, 90.0, 90.0))
 
     assert path.get(f"{INKSTITCH}stroke_method") == "running_stitch"
     assert path.get(f"{INKSTITCH}running_stitch_length_mm") == "2"
@@ -162,14 +191,14 @@ def test_running_stitch_writes_its_route_with_one_subpath_per_line():
     lines = MultiLineString([[(50, 50), (55, 50)], [(55, 50), (55, 55)], [(55, 50), (60, 50)]])
     layers = (StitchLayer(color=(0, 0, 0), shapes=(running(HAIRLINE, lines),)),)
 
-    d = _first_path(write_svg(layers, 90.0, 90.0)).get("d")
+    d = _first_path(_write(layers, 90.0, 90.0)).get("d")
 
     assert d.count("M") == 3
     assert "Z" not in d
 
 
 def test_paths_are_labeled_for_the_inkscape_objects_panel():
-    paths = list(_parse(write_svg(LAYERS + RUNNING_LAYERS, 90.0, 90.0)).iter(f"{SVG}path"))
+    paths = list(_parse(_write(LAYERS + RUNNING_LAYERS, 90.0, 90.0)).iter(f"{SVG}path"))
 
     assert [p.get(f"{INKSCAPE}label") for p in paths] == [
         "Fill 1.1 (satin candidate)",
@@ -181,7 +210,7 @@ def test_paths_are_labeled_for_the_inkscape_objects_panel():
 
 def test_coordinates_are_rounded_to_hundredths_of_a_mm():
     shape = fill(Polygon([(1.23456, 2.0), (3.0, 2.0), (3.0, 4.98765)]))
-    svg = write_svg((StitchLayer(color=(0, 0, 0), shapes=(shape,)),), 10.0, 10.0)
+    svg = _write((StitchLayer(color=(0, 0, 0), shapes=(shape,)),), 10.0, 10.0)
 
     d = _first_path(svg).get("d")
 
@@ -205,7 +234,7 @@ def test_fill_outline_stays_valid_when_two_edges_pass_within_rounding_distance()
     slit = Polygon(
         [(0, 0), (10, 0), (10, 4.996), (2, 4.996), (2, 5.004), (10, 5.004), (10, 10), (0, 10)]
     )
-    svg = write_svg((StitchLayer((0, 0, 0), (fill(slit),)),), 10.0, 10.0)
+    svg = _write((StitchLayer((0, 0, 0), (fill(slit),)),), 10.0, 10.0)
 
     outline = _read_back(_first_path(svg).get("d"))
 
@@ -219,7 +248,7 @@ def test_fill_cut_in_two_by_snapping_becomes_two_paths_with_the_same_settings():
         [(0, 0), (4, 0), (4, 1.996), (6, 1.996), (6, 0), (10, 0), (10, 4),
          (6, 4), (6, 2.004), (4, 2.004), (4, 4), (0, 4)]
     )
-    svg = write_svg((StitchLayer((0, 0, 0), (fill(dumbbell),)),), 10.0, 10.0)
+    svg = _write((StitchLayer((0, 0, 0), (fill(dumbbell),)),), 10.0, 10.0)
 
     paths = _parse(svg).findall(f"{SVG}g/{SVG}path")
 
@@ -235,7 +264,7 @@ def test_a_trim_is_written_only_where_order_asked_for_one():
         StitchLayer((9, 9, 9), (trimmed(running(HAIRLINE, LINE)),)),
     )
 
-    paths = _parse(write_svg(layers, 90.0, 90.0)).findall(f"{SVG}g/{SVG}path")
+    paths = _parse(_write(layers, 90.0, 90.0)).findall(f"{SVG}g/{SVG}path")
 
     assert [p.get(f"{INKSTITCH}trim_after") for p in paths] == ["true", None, "true"]
 
@@ -245,7 +274,7 @@ def test_a_fill_split_into_parts_trims_only_after_its_last_part():
         [(0, 0), (4, 0), (4, 1.996), (6, 1.996), (6, 0), (10, 0), (10, 4),
          (6, 4), (6, 2.004), (4, 2.004), (4, 4), (0, 4)]
     )
-    svg = write_svg((StitchLayer((0, 0, 0), (trimmed(fill(dumbbell)),)),), 10.0, 10.0)
+    svg = _write((StitchLayer((0, 0, 0), (trimmed(fill(dumbbell)),)),), 10.0, 10.0)
 
     paths = _parse(svg).findall(f"{SVG}g/{SVG}path")
 
@@ -253,7 +282,7 @@ def test_a_fill_split_into_parts_trims_only_after_its_last_part():
 
 
 def test_path_ids_are_unique():
-    ids = [p.get("id") for p in _parse(write_svg(LAYERS, 90.0, 90.0)).iter(f"{SVG}path")]
+    ids = [p.get("id") for p in _parse(_write(LAYERS, 90.0, 90.0)).iter(f"{SVG}path")]
 
     assert len(ids) == len(set(ids)) == 3
 
@@ -262,7 +291,7 @@ def test_shapes_without_stitch_settings_are_refused():
     shape = Shape(StitchType.FILL, SQUARE, None, 4.0, 4.0, False)
 
     with pytest.raises(ValueError, match="assign_params"):
-        write_svg((StitchLayer((0, 0, 0), (shape,)),), 10.0, 10.0)
+        _write((StitchLayer((0, 0, 0), (shape,)),), 10.0, 10.0)
 
 
 def test_every_ink_stitch_attribute_written_is_recorded_in_the_docs():
@@ -270,7 +299,7 @@ def test_every_ink_stitch_attribute_written_is_recorded_in_the_docs():
         StitchLayer(layer.color, tuple(trimmed(shape) for shape in layer.shapes))
         for layer in LAYERS + RUNNING_LAYERS
     )
-    root = _parse(write_svg(LAYERS + with_trims, 90.0, 90.0))
+    root = _parse(_write(LAYERS + with_trims, 90.0, 90.0))
     written = {
         name.removeprefix(INKSTITCH)
         for element in root.iter()
@@ -284,4 +313,4 @@ def test_every_ink_stitch_attribute_written_is_recorded_in_the_docs():
 
 
 def test_output_starts_with_an_xml_declaration():
-    assert write_svg(LAYERS, 90.0, 90.0).startswith("<?xml")
+    assert _write(LAYERS, 90.0, 90.0).startswith("<?xml")

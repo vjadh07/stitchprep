@@ -1,8 +1,12 @@
 """Write the design as an SVG that Ink/Stitch can stitch with no manual edits.
 
 The document is in millimeters (viewBox units are mm). Each thread color is an
-Inkscape layer. Fills are filled paths, one path per shape with its holes as extra
-subpaths, because Ink/Stitch reads the biggest subpath as the outline and every other
+Inkscape layer, drawn in the color of the thread matched to it, not the art's
+color: Ink/Stitch takes a shape's thread from its color, so PES files and the
+preview get exactly the threads the report names.
+
+Fills are filled paths, one path per shape with its holes as extra subpaths,
+because Ink/Stitch reads the biggest subpath as the outline and every other
 one as a hole. Running stitches are stroked paths along their route: one continuous
 line per connected piece, because Ink/Stitch joins separate subpaths with a straight
 stitch. Shapes come in stitch order (order.py), and a trim it asked for is written on
@@ -21,6 +25,7 @@ from shapely.geometry import MultiLineString, Polygon
 from stitchprep.core.colors import to_hex
 from stitchprep.core.params import FillParams, RunningParams
 from stitchprep.core.rules import Shape, StitchLayer, StitchType
+from stitchprep.core.threads import Thread
 from stitchprep.core.vectorize import polygons_in
 
 SVG_NS = "http://www.w3.org/2000/svg"
@@ -46,7 +51,18 @@ ET.register_namespace("inkscape", INKSCAPE_NS)
 ET.register_namespace("sodipodi", SODIPODI_NS)
 
 
-def write_svg(layers: tuple[StitchLayer, ...], width_mm: float, height_mm: float) -> str:
+def write_svg(
+    layers: tuple[StitchLayer, ...],
+    width_mm: float,
+    height_mm: float,
+    *,
+    threads: tuple[Thread, ...],
+) -> str:
+    """The design as Ink/Stitch SVG. threads holds the thread matched to each layer."""
+    if len(threads) != len(layers):
+        raise ValueError(
+            f"Need one thread per layer: {len(layers)} layers, {len(threads)} threads."
+        )
     root = ET.Element(
         _svg("svg"),
         {
@@ -60,21 +76,21 @@ def write_svg(layers: tuple[StitchLayer, ...], width_mm: float, height_mm: float
     )
     metadata = ET.SubElement(root, _svg("metadata"), {"id": "metadata"})
     ET.SubElement(metadata, _inkstitch("inkstitch_svg_version")).text = str(INKSTITCH_SVG_VERSION)
-    for color_number, layer in enumerate(layers, start=1):
-        _write_layer(root, color_number, layer)
+    for color_number, (layer, thread) in enumerate(zip(layers, threads, strict=True), start=1):
+        _write_layer(root, color_number, layer, thread)
     ET.indent(root)
     return ET.tostring(root, encoding="unicode", xml_declaration=True) + "\n"
 
 
-def _write_layer(root: ET.Element, color_number: int, layer: StitchLayer) -> None:
-    color = to_hex(layer.color)
+def _write_layer(root: ET.Element, color_number: int, layer: StitchLayer, thread: Thread) -> None:
+    color = to_hex(thread.color)
     group = ET.SubElement(
         root,
         _svg("g"),
         {
             "id": f"color-{color_number}",
             _inkscape("groupmode"): "layer",
-            _inkscape("label"): f"Thread {color_number} {color}",
+            _inkscape("label"): f"Thread {color_number} {thread.name} {color}",
         },
     )
     for shape_number, shape in enumerate(layer.shapes, start=1):

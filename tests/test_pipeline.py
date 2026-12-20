@@ -17,6 +17,7 @@ from stitchprep.core.rules import StitchType
 FIXTURES = Path(__file__).parent / "fixtures"
 SVG = "{http://www.w3.org/2000/svg}"
 INKSTITCH = "{http://inkstitch.org/namespace}"
+INKSCAPE = "{http://www.inkscape.org/namespaces/inkscape}"
 
 # Golden numbers at the default 90 mm. If one of these changes, a stage changed
 # behavior: check it on purpose.
@@ -199,6 +200,22 @@ def test_logo_base_bar_rows_run_along_the_bar(results):
 
 
 @pytest.mark.parametrize("name", GOLDEN_COLORS)
+def test_svg_colors_are_the_report_threads_so_pes_files_get_the_same_threads(results, name):
+    # A near-white like #fefeff made Ink/Stitch pick and preview a blue: its preview
+    # caps lightness, and that color is fully saturated blue at full lightness.
+    result = results[name]
+    root = ET.fromstring(result.svg.encode())
+    groups = root.findall(f"{SVG}g")
+
+    assert len(groups) == len(result.report.colors)
+    for group, color in zip(groups, result.report.colors, strict=True):
+        fills = {_fill_or_stroke(path) for path in group.iter(f"{SVG}path")}
+        assert fills == {color.thread_color}, group.get("id")
+        label = f"Thread {color.number} {color.thread} {color.thread_color}"
+        assert group.get(f"{INKSCAPE}label") == label
+
+
+@pytest.mark.parametrize("name", GOLDEN_COLORS)
 def test_every_svg_path_carries_its_ink_stitch_method(results, name):
     root = ET.fromstring(results[name].svg.encode())
     fills, runs = _stitch_counts(results[name])
@@ -301,3 +318,8 @@ def test_design_too_tall_for_the_hoop_is_an_error(tmp_path):
 
     with pytest.raises(ArtworkError, match="hoop"):
         prepare(tall)
+
+
+def _fill_or_stroke(path: ET.Element) -> str:
+    style = dict(item.split(":", 1) for item in path.get("style").split(";") if item)
+    return style["stroke"] if style["fill"] == "none" else style["fill"]
