@@ -10,7 +10,8 @@ from pathlib import Path
 
 from stitchprep import __version__
 from stitchprep.core.config import Config, ConfigError
-from stitchprep.core.io_raster import ArtworkError
+from stitchprep.core.garment import PLACEMENTS, Sizing, size_for_placement
+from stitchprep.core.io_raster import ArtworkError, artwork_size
 from stitchprep.core.pipeline import prepare
 from stitchprep.core.report import summary, to_json
 
@@ -42,10 +43,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("input", type=Path, help="artwork file (PNG or JPG)")
     parser.add_argument(
+        "--placement",
+        choices=tuple(PLACEMENTS),
+        help="where the design goes on the garment; sets the width and hoop from "
+        "industry sizes, unless --width or --hoop is given",
+    )
+    parser.add_argument(
         "--width",
         type=float,
-        default=defaults.target_width_mm,
-        help="finished design width in mm (default: %(default)g)",
+        help=f"finished design width in mm (default: {defaults.target_width_mm:g}, "
+        "or the placement's width)",
     )
     parser.add_argument(
         "--colors",
@@ -56,8 +63,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--hoop",
         type=parse_hoop,
-        default=(defaults.hoop_width_mm, defaults.hoop_height_mm),
-        help="hoop size in mm as WIDTHxHEIGHT (default: 100x100)",
+        help=f"hoop size in mm as WIDTHxHEIGHT (default: {defaults.hoop_width_mm:g}x"
+        f"{defaults.hoop_height_mm:g}, or the placement's hoop)",
     )
     parser.add_argument(
         "--threads",
@@ -80,11 +87,12 @@ def main(argv: list[str] | None = None) -> int:
         return _fail(problem)
 
     try:
+        width, hoop, sizing = _size(args)
         config = Config(
-            target_width_mm=args.width,
+            target_width_mm=width,
             max_colors=args.colors,
-            hoop_width_mm=args.hoop[0],
-            hoop_height_mm=args.hoop[1],
+            hoop_width_mm=hoop[0],
+            hoop_height_mm=hoop[1],
             thread_chart=args.threads,
         )
         result = prepare(args.input, config)
@@ -102,11 +110,31 @@ def main(argv: list[str] | None = None) -> int:
 
     print(f"stitchprep {__version__}")
     print(f"  input       {args.input}")
+    if sizing:
+        print(f"  placement   {sizing.placement.label}")
+        if args.width is None:
+            print(f"              {sizing.reason}")
     for line in summary(result.report):
         print(line)
     for path, _ in written:
         print(f"wrote {path}")
     return EXIT_OK
+
+
+def _size(args: argparse.Namespace) -> tuple[float, tuple[float, float], Sizing | None]:
+    """The width and hoop to use: as given, else the placement's, else the defaults."""
+    defaults = Config()
+    width = defaults.target_width_mm
+    hoop = (defaults.hoop_width_mm, defaults.hoop_height_mm)
+    sizing = None
+    if args.placement:
+        sizing = size_for_placement(args.placement, artwork_size(args.input))
+        width, hoop = sizing.width_mm, sizing.hoop_mm
+    if args.width is not None:
+        width = args.width
+    if args.hoop is not None:
+        hoop = args.hoop
+    return width, hoop, sizing
 
 
 def _input_problem(path: Path) -> str | None:

@@ -65,6 +65,14 @@ pip install -e ".[dev]"
 stitchprep input.png --width 90 --colors 6 --hoop 100x100 -o out.svg --report out.json
 ```
 
+Or give a placement and let it pick the width and hoop from industry sizes:
+`left_chest`, `sleeve`, `cap_front`, `full_front` or `full_back`. A `--width` or `--hoop`
+you give still wins.
+
+```
+stitchprep input.png --placement left_chest
+```
+
 Sizes are in mm. Defaults are 90 mm wide, 6 colors, and a 100x100 hoop. It prints a
 short summary:
 

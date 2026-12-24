@@ -208,3 +208,18 @@ Report
 ## Fixes found in M7
 
 - **The SVG draws every shape in the color of its matched thread, not the art's color.** Ink/Stitch takes a shape's thread from its color: a PES file got the PES thread nearest to the art color by Ink/Stitch's own matching (Dark Gray where the report said Prussian Blue, Clay Brown instead of Vermilion on the logo), and its preview turned the art's #fefeff white into a bright blue, because it caps lightness to keep white visible and that color is fully saturated blue at full lightness (visible_on_white in its lib/threads/color.py). With the thread's own color, the PES slot, the preview and the report all agree.
+
+## Placements and fabrics
+
+- Placement presets (default width, max width x height, hoop): left chest 90 mm, 100 x 100 mm, 100 x 100 hoop; sleeve 75 mm, 95 x 95 mm, 100 x 100; cap front 100 mm, 127 x 57 mm, 130 x 180; full front 250 mm, 254 x 152 mm, 298 x 380; full back 250 mm, 254 x 305 mm, 298 x 380. Why: these sit inside what the sources below give, rounded to whole millimetres and kept inside the hoop's sewing field.
+  - Left chest: Printful gives a 4 x 4 in maximum (https://printful.com/blog/t-shirt-design-placement-guide); Threadlogic gives 2 to 3.5 in wide (https://threadlogic.com/blogs/logo-embroidery/your-custom-logo-embroidery-size-guide). 90 mm is 3.5 in.
+  - Sleeve: Threadlogic gives 3 x 3 in, up to 3.75 in at the widest point (same page). 75 mm is about 3 in; 95 mm is 3.75 in.
+  - Cap front, structured: Printful gives 4 to 5 in wide and up to 2.25 in tall (https://www.printful.com/blog/custom-embroidered-hats); Threadlogic gives 1.75 in tall by 4 to 5 in wide. 127 x 57 mm is 5 x 2.25 in.
+  - Full front: Printful's large center embroidery area is 10 x 6 in (t-shirt placement guide above). 254 x 152 mm.
+  - Full back: Maggieframe's size chart gives up to 10 x 12 in for a full back (https://maggieframestore.com/blogs/maggieframe-news/ultimate-embroidery-size-chart-guide-placements-needles-hoops-more). 254 x 305 mm.
+- When art would pass a placement's max height at its default width, the width shrinks to fit. Why: a tall logo at 90 mm wide would run past a left chest's 100 mm, and the engine sizes by width.
+- Placements and fabrics live in the engine, in `stitchprep/core/garment.py`, and the CLI takes `--placement`. Why: a placement's size is embroidery knowledge, so it belongs with the rest of it, and every program that calls the engine gets the same width for the same art.
+- A width or hoop given by hand wins over the placement's. Why: the placement is a starting point, and someone who asks for 120 mm means 120 mm.
+- A placement never shrinks a design below 10 mm wide; art too tall for that is a plain error that says which placement and why. Why: past that point the art needs another placement or a crop, not a smaller size.
+- Fabric is one of a fixed list: knit (tees, polos, jersey), fleece or pile (fleece, terry, velvet), woven (twill, denim, canvas). Why: Viraj chose it; a list can drive stabilizer advice now and per-fabric stitch settings later, and free text can't be read reliably by rules.
+- `artwork_size()` reads the art's size from the file header and follows the EXIF rotation. Why: a phone photo is often saved sideways with a rotation tag, and `load_raster` turns it upright, so a size worked out from the raw header would swap width and height.

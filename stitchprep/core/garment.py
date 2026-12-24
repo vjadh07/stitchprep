@@ -1,0 +1,140 @@
+"""Where a design goes on a garment, and what the garment is made of.
+
+Placement sizes come from industry guides; the sources are in docs/decisions.md. A
+placement gives the width to sew at for a piece of art, so sizes always come from this
+table and never from guesswork.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Literal
+
+from stitchprep.core.config import ConfigError
+
+PlacementName = Literal["left_chest", "sleeve", "cap_front", "full_front", "full_back"]
+FabricName = Literal["knit", "fleece", "woven"]
+
+# The narrowest a placement may shrink a design to.
+MIN_WIDTH_MM = 10.0
+
+# Heights are given to a tenth of a millimetre, the step machine files use.
+HEIGHT_DECIMALS = 1
+
+
+class PlacementError(ConfigError):
+    """The placement is unknown, or the art can't fit it. The message says why."""
+
+
+@dataclass(frozen=True)
+class Placement:
+    key: PlacementName
+    label: str
+    default_width_mm: float
+    max_width_mm: float
+    max_height_mm: float
+    hoop_mm: tuple[float, float]
+
+
+@dataclass(frozen=True)
+class Fabric:
+    key: FabricName
+    label: str
+    examples: str
+
+
+@dataclass(frozen=True)
+class Sizing:
+    """The size a placement gives one piece of art, and why."""
+
+    placement: Placement
+    width_mm: float
+    height_mm: float
+    hoop_mm: tuple[float, float]
+    shrunk: bool
+    reason: str
+
+
+PLACEMENTS = MappingProxyType(
+    {
+        placement.key: placement
+        for placement in (
+            Placement("left_chest", "left chest", 90, 100, 100, (100, 100)),
+            Placement("sleeve", "sleeve", 75, 95, 95, (100, 100)),
+            Placement("cap_front", "cap front", 100, 127, 57, (130, 180)),
+            Placement("full_front", "full front", 250, 254, 152, (298, 380)),
+            Placement("full_back", "full back", 250, 254, 305, (298, 380)),
+        )
+    }
+)
+
+FABRICS = MappingProxyType(
+    {
+        fabric.key: fabric
+        for fabric in (
+            Fabric("knit", "knit", "tees, polos, jersey"),
+            Fabric("fleece", "fleece or pile", "fleece, terry, velvet"),
+            Fabric("woven", "woven", "twill, denim, canvas"),
+        )
+    }
+)
+
+
+def size_for_placement(name: str, art_size_px: tuple[int, int]) -> Sizing:
+    """The width to sew at: the placement's usual width, made smaller until the height fits.
+
+    The width is rounded down to a whole millimetre, so the height never passes the
+    placement's limit.
+    """
+    placement = _placement(name)
+    art_width_px, art_height_px = art_size_px
+    if art_width_px <= 0 or art_height_px <= 0:
+        raise PlacementError(f"The art has no size ({art_width_px} x {art_height_px} pixels).")
+
+    height_per_mm_wide = art_height_px / art_width_px
+    widest = min(
+        placement.default_width_mm,
+        placement.max_width_mm,
+        placement.max_height_mm / height_per_mm_wide,
+    )
+    width = float(math.floor(widest))
+    if width < MIN_WIDTH_MM:
+        raise PlacementError(_too_tall(placement, height_per_mm_wide))
+
+    shrunk = width < placement.default_width_mm
+    return Sizing(
+        placement=placement,
+        width_mm=width,
+        height_mm=round(width * height_per_mm_wide, HEIGHT_DECIMALS),
+        hoop_mm=placement.hoop_mm,
+        shrunk=shrunk,
+        reason=_reason(placement, width, shrunk),
+    )
+
+
+def _placement(name: str) -> Placement:
+    placement = PLACEMENTS.get(name)
+    if placement is None:
+        choices = ", ".join(PLACEMENTS)
+        raise PlacementError(f"There is no placement called {name!r}. Choose one of: {choices}.")
+    return placement
+
+
+def _reason(placement: Placement, width: float, shrunk: bool) -> str:
+    if shrunk:
+        return (
+            f"Width cut to {width:g} mm so the design is no taller than a "
+            f"{placement.label}'s {placement.max_height_mm:g} mm."
+        )
+    return f"{width:g} mm wide, the usual width for a {placement.label}."
+
+
+def _too_tall(placement: Placement, height_per_mm_wide: float) -> str:
+    tallest = MIN_WIDTH_MM * height_per_mm_wide
+    return (
+        f"This art is too tall for a {placement.label}. Even at {MIN_WIDTH_MM:g} mm wide it "
+        f"would be {tallest:.0f} mm tall, and a {placement.label} takes "
+        f"{placement.max_height_mm:g} mm at most. Pick another placement or crop the art."
+    )

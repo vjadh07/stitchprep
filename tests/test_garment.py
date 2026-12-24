@@ -1,0 +1,148 @@
+import io
+
+import pytest
+from PIL import Image
+
+from stitchprep.core.config import ConfigError
+from stitchprep.core.garment import (
+    FABRICS,
+    MIN_WIDTH_MM,
+    PLACEMENTS,
+    PlacementError,
+    size_for_placement,
+)
+from stitchprep.core.io_raster import ArtworkError, artwork_size
+
+SQUARE = (800, 800)
+
+
+def width(name: str, size: tuple[int, int]) -> float:
+    return size_for_placement(name, size).width_mm
+
+
+def test_every_placement_fits_its_hoop() -> None:
+    for placement in PLACEMENTS.values():
+        hoop_width, hoop_height = placement.hoop_mm
+        assert placement.default_width_mm <= placement.max_width_mm <= hoop_width
+        assert placement.max_height_mm <= hoop_height
+
+
+def test_placements_are_the_five_agreed_ones() -> None:
+    assert tuple(PLACEMENTS) == ("left_chest", "sleeve", "cap_front", "full_front", "full_back")
+
+
+def test_placements_cannot_be_changed() -> None:
+    with pytest.raises(TypeError):
+        PLACEMENTS["left_chest"] = PLACEMENTS["sleeve"]  # type: ignore[index]
+
+
+def test_square_art_gets_the_default_width() -> None:
+    assert width("left_chest", SQUARE) == 90
+    assert width("sleeve", SQUARE) == 75
+    assert width("full_back", SQUARE) == 250
+
+
+def test_tall_art_shrinks_until_its_height_fits() -> None:
+    # Twice as tall as wide: a left chest is 100 mm tall at most, so 50 mm wide.
+    assert width("left_chest", (400, 800)) == 50
+    # A full back is 305 mm tall at most: 152.5 mm wide, rounded down to stay inside.
+    assert width("full_back", (400, 800)) == 152
+
+
+def test_a_cap_front_is_short() -> None:
+    assert width("cap_front", (800, 200)) == 100  # 25 mm tall, fits as is
+    assert width("cap_front", SQUARE) == 57  # 57 mm is the most a cap front takes
+
+
+def test_width_never_passes_the_max_width() -> None:
+    for name, placement in PLACEMENTS.items():
+        assert width(name, (4000, 100)) <= placement.max_width_mm
+
+
+def test_sizing_gives_the_hoop_height_and_reason() -> None:
+    sizing = size_for_placement("full_front", SQUARE)
+
+    assert sizing.placement is PLACEMENTS["full_front"]
+    assert sizing.width_mm == 152
+    assert sizing.height_mm == 152
+    assert sizing.hoop_mm == (298, 380)
+    assert sizing.shrunk is True
+    assert sizing.reason == "Width cut to 152 mm so the design is no taller than a full front's 152 mm."
+
+
+def test_sizing_at_the_default_width_says_so() -> None:
+    sizing = size_for_placement("left_chest", (900, 450))
+
+    assert (sizing.width_mm, sizing.height_mm, sizing.shrunk) == (90, 45, False)
+    assert sizing.reason == "90 mm wide, the usual width for a left chest."
+
+
+def test_height_is_rounded_to_a_tenth_of_a_millimetre() -> None:
+    assert size_for_placement("left_chest", (300, 100)).height_mm == 30.0
+    assert size_for_placement("left_chest", (700, 300)).height_mm == 38.6
+
+
+def test_art_too_tall_for_a_placement_is_a_plain_error() -> None:
+    with pytest.raises(PlacementError) as caught:
+        width("cap_front", (100, 1000))
+    message = str(caught.value)
+    assert "cap front" in message
+    assert f"{MIN_WIDTH_MM:g} mm" in message
+    assert "57 mm" in message
+
+
+def test_a_placement_error_is_a_config_error() -> None:
+    assert issubclass(PlacementError, ConfigError)
+
+
+def test_an_unknown_placement_names_the_choices() -> None:
+    with pytest.raises(PlacementError) as caught:
+        width("pocket", SQUARE)
+    assert "left_chest" in str(caught.value)
+
+
+@pytest.mark.parametrize("size", [(0, 100), (100, 0), (-5, 10)])
+def test_art_with_no_size_is_refused(size: tuple[int, int]) -> None:
+    with pytest.raises(PlacementError):
+        size_for_placement("left_chest", size)
+
+
+def test_fabrics_are_the_fixed_list() -> None:
+    assert tuple(FABRICS) == ("knit", "fleece", "woven")
+    for fabric in FABRICS.values():
+        assert fabric.label and fabric.examples
+
+
+def _png(width_px: int, height_px: int) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (width_px, height_px), "white").save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def _jpg(width_px: int, height_px: int, orientation: int) -> bytes:
+    exif = Image.Exif()
+    exif[0x0112] = orientation
+    buffer = io.BytesIO()
+    Image.new("RGB", (width_px, height_px), "white").save(buffer, "JPEG", exif=exif)
+    return buffer.getvalue()
+
+
+def test_artwork_size_reads_the_pixel_size() -> None:
+    assert artwork_size(_png(300, 120)) == (300, 120)
+
+
+def test_artwork_size_follows_the_photo_rotation() -> None:
+    # Orientation 6: a phone photo saved sideways. It shows 120 wide and 300 tall.
+    assert artwork_size(_jpg(300, 120, orientation=6)) == (120, 300)
+    assert artwork_size(_jpg(300, 120, orientation=1)) == (300, 120)
+
+
+def test_artwork_size_reads_a_path(tmp_path) -> None:
+    path = tmp_path / "art.png"
+    path.write_bytes(_png(40, 30))
+    assert artwork_size(path) == (40, 30)
+
+
+def test_artwork_size_refuses_a_file_that_is_not_art() -> None:
+    with pytest.raises(ArtworkError):
+        artwork_size(b"not an image")

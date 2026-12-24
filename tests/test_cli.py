@@ -144,3 +144,46 @@ def test_unwritable_output_is_reported_cleanly(capsys, tmp_path):
 
     assert code == 2
     assert "could not write" in capsys.readouterr().err
+
+
+def test_a_placement_sets_the_width_and_hoop(capsys, tmp_path):
+    out = tmp_path / "out.svg"
+
+    code = main([str(LOGO), "--placement", "full_front", "-o", str(out)])
+
+    printed = capsys.readouterr().out
+    assert code == 0
+    # The logo is square, so a full front holds it to 152 mm tall and wide.
+    assert ET.parse(out).getroot().get("width") == "152mm"
+    assert "placement   full front" in printed
+    assert "Width cut to 152 mm" in printed
+
+
+def test_a_given_width_wins_over_the_placement(tmp_path):
+    out = tmp_path / "out.svg"
+    report = tmp_path / "out.json"
+
+    code = main(
+        [str(LOGO), "--placement", "full_front", "--width", "120", "-o", str(out), "--report", str(report)]
+    )
+
+    assert code == 0
+    data = json.loads(report.read_text())
+    assert data["width_mm"] == 120
+    assert data["hoop_mm"] == [298, 380]
+
+
+def test_art_too_tall_for_the_placement_is_a_plain_error(capsys, tmp_path):
+    tall = tmp_path / "tall.png"
+    Image.new("RGB", (100, 1000), "black").save(tall)
+
+    code = main([str(tall), "--placement", "cap_front", "-o", str(tmp_path / "out.svg")])
+
+    assert code == 2
+    assert "too tall for a cap front" in capsys.readouterr().err
+
+
+def test_an_unknown_placement_is_refused(capsys):
+    with pytest.raises(SystemExit):
+        main([str(LOGO), "--placement", "pocket"])
+    assert "left_chest" in capsys.readouterr().err

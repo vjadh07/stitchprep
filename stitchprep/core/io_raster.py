@@ -22,6 +22,11 @@ ALPHA_OPAQUE = 128
 # Upper limit on the working image, to keep memory use sane (5000 x 5000).
 MAX_WORK_PIXELS = 25_000_000
 
+# The EXIF tag that says how a photo was turned, and the values that turn it on its side
+# (width and height swap when it is shown upright).
+EXIF_ORIENTATION = 0x0112
+SIDEWAYS_ORIENTATIONS = frozenset({5, 6, 7, 8})
+
 
 class ArtworkError(ValueError):
     """The artwork can't be used as is. The message says why."""
@@ -63,7 +68,29 @@ def load_raster(source: Path | str | bytes, config: Config) -> Raster:
     return Raster(rgb=rgb, opaque=opaque, px_per_mm=config.px_per_mm)
 
 
-def _open(source: Path | str | bytes) -> Image.Image:
+def artwork_size(source: Path | str | bytes) -> tuple[int, int]:
+    """The art's width and height in pixels as it shows, after its EXIF rotation.
+
+    Reads only the file's header, so it is quick even for a big photo. A phone photo is
+    often saved sideways with a rotation tag; load_raster turns it upright, so sizes must
+    be worked out on the upright picture too.
+    """
+    with _open(source, decode=False) as image:
+        width, height = image.size
+        orientation = _orientation(image)
+    if orientation in SIDEWAYS_ORIENTATIONS:
+        return height, width
+    return width, height
+
+
+def _orientation(image: Image.Image) -> int:
+    try:
+        return int(image.getexif().get(EXIF_ORIENTATION, 1))
+    except (OSError, SyntaxError, TypeError, ValueError):
+        return 1  # a broken EXIF block: Pillow's exif_transpose would skip it too
+
+
+def _open(source: Path | str | bytes, *, decode: bool = True) -> Image.Image:
     try:
         if isinstance(source, bytes):
             image = Image.open(io.BytesIO(source))
@@ -71,7 +98,8 @@ def _open(source: Path | str | bytes) -> Image.Image:
             image = Image.open(Path(source))
         if image.format not in SUPPORTED_FORMATS:
             raise ArtworkError(f"{image.format} files are not supported yet. Use PNG or JPG.")
-        image.load()
+        if decode:
+            image.load()
         return image
     except FileNotFoundError as error:
         raise ArtworkError(f"Artwork file not found: {source}") from error
