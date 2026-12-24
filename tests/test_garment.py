@@ -9,6 +9,7 @@ from stitchprep.core.garment import (
     MIN_WIDTH_MM,
     PLACEMENTS,
     PlacementError,
+    choose_size,
     size_for_placement,
 )
 from stitchprep.core.io_raster import ArtworkError, artwork_size
@@ -67,7 +68,9 @@ def test_sizing_gives_the_hoop_height_and_reason() -> None:
     assert sizing.height_mm == 152
     assert sizing.hoop_mm == (298, 380)
     assert sizing.shrunk is True
-    assert sizing.reason == "Width cut to 152 mm so the design is no taller than a full front's 152 mm."
+    assert sizing.reason == (
+        "Width cut to 152 mm so the design is no taller than a full front's 152 mm."
+    )
 
 
 def test_sizing_at_the_default_width_says_so() -> None:
@@ -146,3 +149,49 @@ def test_artwork_size_reads_a_path(tmp_path) -> None:
 def test_artwork_size_refuses_a_file_that_is_not_art() -> None:
     with pytest.raises(ArtworkError):
         artwork_size(b"not an image")
+
+
+# choose_size: what was given, else the placement's, else the defaults
+
+
+def test_with_nothing_given_the_defaults_are_used() -> None:
+    chosen = choose_size(SQUARE)
+    assert (chosen.width_mm, chosen.hoop_mm, chosen.placement, chosen.reason) == (
+        90,
+        (100, 100),
+        None,
+        None,
+    )
+
+
+def test_a_placement_picks_the_width_and_hoop_and_says_why() -> None:
+    chosen = choose_size(SQUARE, placement="full_front")
+    assert (chosen.width_mm, chosen.hoop_mm) == (152, (298, 380))
+    assert chosen.placement is PLACEMENTS["full_front"]
+    assert chosen.reason is not None and chosen.reason.startswith("Width cut to 152 mm")
+
+
+def test_a_given_width_wins_and_the_placement_still_gives_the_hoop() -> None:
+    chosen = choose_size(SQUARE, placement="full_front", width_mm=120)
+    assert (chosen.width_mm, chosen.hoop_mm, chosen.reason) == (120, (298, 380), None)
+
+
+def test_a_given_hoop_wins_and_the_placement_still_gives_the_width() -> None:
+    chosen = choose_size(SQUARE, placement="left_chest", hoop_mm=(130, 180))
+    assert (chosen.width_mm, chosen.hoop_mm) == (90, (130, 180))
+
+
+def test_width_and_hoop_without_a_placement_are_used_as_given() -> None:
+    chosen = choose_size(SQUARE, width_mm=60, hoop_mm=(130, 180))
+    assert (chosen.width_mm, chosen.hoop_mm, chosen.placement) == (60, (130, 180), None)
+
+
+def test_a_given_width_skips_the_placement_size_check() -> None:
+    # Too tall for a cap front at any width it would pick, but the width was asked for.
+    chosen = choose_size((100, 1000), placement="cap_front", width_mm=12)
+    assert chosen.width_mm == 12
+
+
+def test_an_unknown_placement_is_refused_even_with_a_width() -> None:
+    with pytest.raises(PlacementError):
+        choose_size(SQUARE, placement="pocket", width_mm=50)

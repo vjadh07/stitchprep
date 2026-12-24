@@ -163,9 +163,8 @@ def test_a_given_width_wins_over_the_placement(tmp_path):
     out = tmp_path / "out.svg"
     report = tmp_path / "out.json"
 
-    code = main(
-        [str(LOGO), "--placement", "full_front", "--width", "120", "-o", str(out), "--report", str(report)]
-    )
+    args = ["--placement", "full_front", "--width", "120", "-o", str(out), "--report", str(report)]
+    code = main([str(LOGO), *args])
 
     assert code == 0
     data = json.loads(report.read_text())

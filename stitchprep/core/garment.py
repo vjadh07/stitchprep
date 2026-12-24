@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal
 
-from stitchprep.core.config import ConfigError
+from stitchprep.core.config import Config, ConfigError
 
 PlacementName = Literal["left_chest", "sleeve", "cap_front", "full_front", "full_back"]
 FabricName = Literal["knit", "fleece", "woven"]
@@ -55,6 +55,16 @@ class Sizing:
     hoop_mm: tuple[float, float]
     shrunk: bool
     reason: str
+
+
+@dataclass(frozen=True)
+class ChosenSize:
+    """The width and hoop to sew with, and why, when a placement picked the width."""
+
+    width_mm: float
+    hoop_mm: tuple[float, float]
+    placement: Placement | None
+    reason: str | None
 
 
 PLACEMENTS = MappingProxyType(
@@ -111,6 +121,34 @@ def size_for_placement(name: str, art_size_px: tuple[int, int]) -> Sizing:
         hoop_mm=placement.hoop_mm,
         shrunk=shrunk,
         reason=_reason(placement, width, shrunk),
+    )
+
+
+def choose_size(
+    art_size_px: tuple[int, int],
+    *,
+    placement: str | None = None,
+    width_mm: float | None = None,
+    hoop_mm: tuple[float, float] | None = None,
+) -> ChosenSize:
+    """The width and hoop to sew with: as given, else the placement's, else the defaults.
+
+    Every caller (the CLI, the API, any program) sizes art through here, so the same art
+    and the same choices always give the same size.
+    """
+    defaults = Config()
+    found = _placement(placement) if placement else None
+    reason = None
+    if found and width_mm is None:
+        sizing = size_for_placement(found.key, art_size_px)
+        width_mm, reason = sizing.width_mm, sizing.reason
+    if found and hoop_mm is None:
+        hoop_mm = found.hoop_mm
+    return ChosenSize(
+        width_mm=defaults.target_width_mm if width_mm is None else width_mm,
+        hoop_mm=hoop_mm or (defaults.hoop_width_mm, defaults.hoop_height_mm),
+        placement=found,
+        reason=reason,
     )
 
 

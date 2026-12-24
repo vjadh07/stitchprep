@@ -10,7 +10,7 @@ from pathlib import Path
 
 from stitchprep import __version__
 from stitchprep.core.config import Config, ConfigError
-from stitchprep.core.garment import PLACEMENTS, Sizing, size_for_placement
+from stitchprep.core.garment import PLACEMENTS, choose_size
 from stitchprep.core.io_raster import ArtworkError, artwork_size
 from stitchprep.core.pipeline import prepare
 from stitchprep.core.report import summary, to_json
@@ -87,12 +87,17 @@ def main(argv: list[str] | None = None) -> int:
         return _fail(problem)
 
     try:
-        width, hoop, sizing = _size(args)
+        size = choose_size(
+            artwork_size(args.input),
+            placement=args.placement,
+            width_mm=args.width,
+            hoop_mm=args.hoop,
+        )
         config = Config(
-            target_width_mm=width,
+            target_width_mm=size.width_mm,
             max_colors=args.colors,
-            hoop_width_mm=hoop[0],
-            hoop_height_mm=hoop[1],
+            hoop_width_mm=size.hoop_mm[0],
+            hoop_height_mm=size.hoop_mm[1],
             thread_chart=args.threads,
         )
         result = prepare(args.input, config)
@@ -110,31 +115,15 @@ def main(argv: list[str] | None = None) -> int:
 
     print(f"stitchprep {__version__}")
     print(f"  input       {args.input}")
-    if sizing:
-        print(f"  placement   {sizing.placement.label}")
-        if args.width is None:
-            print(f"              {sizing.reason}")
+    if size.placement:
+        print(f"  placement   {size.placement.label}")
+    if size.reason:
+        print(f"              {size.reason}")
     for line in summary(result.report):
         print(line)
     for path, _ in written:
         print(f"wrote {path}")
     return EXIT_OK
-
-
-def _size(args: argparse.Namespace) -> tuple[float, tuple[float, float], Sizing | None]:
-    """The width and hoop to use: as given, else the placement's, else the defaults."""
-    defaults = Config()
-    width = defaults.target_width_mm
-    hoop = (defaults.hoop_width_mm, defaults.hoop_height_mm)
-    sizing = None
-    if args.placement:
-        sizing = size_for_placement(args.placement, artwork_size(args.input))
-        width, hoop = sizing.width_mm, sizing.hoop_mm
-    if args.width is not None:
-        width = args.width
-    if args.hoop is not None:
-        hoop = args.hoop
-    return width, hoop, sizing
 
 
 def _input_problem(path: Path) -> str | None:
