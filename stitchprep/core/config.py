@@ -129,13 +129,32 @@ def _check_bool(name: str, value: object) -> None:
         raise ConfigError(f"{name} must be true or false, got {value!r}.")
 
 
+def hoop_problem(
+    width_mm: float, height_mm: float | None, hoop_mm: tuple[float, float]
+) -> str | None:
+    """Why a design this size can't go in this hoop, in plain words, or None if it fits.
+
+    Without a height only the width is checked. The config, the image loader and the
+    analysis all use this, so a design that doesn't fit is always explained the same way.
+    """
+    hoop_width, hoop_height = hoop_mm
+    fix = "Lower the width or use a bigger hoop."
+    if width_mm > hoop_width:
+        return f"Design width {width_mm:g} mm is wider than the {hoop_width:g} mm hoop. {fix}"
+    if height_mm is not None and height_mm > hoop_height:
+        return (
+            f"At {width_mm:g} mm wide this design is {height_mm:.1f} mm tall, "
+            f"taller than the {hoop_height:g} mm hoop. {fix}"
+        )
+    return None
+
+
 def _check_fits_hoop(config: Config) -> None:
     # Height depends on the artwork's aspect ratio, so it is checked once the image is loaded.
-    if config.target_width_mm > config.hoop_width_mm:
-        raise ConfigError(
-            f"Design width {config.target_width_mm:g} mm is wider than the "
-            f"{config.hoop_width_mm:g} mm hoop. Lower the width or use a bigger hoop."
-        )
+    hoop = (config.hoop_width_mm, config.hoop_height_mm)
+    problem = hoop_problem(config.target_width_mm, None, hoop)
+    if problem:
+        raise ConfigError(problem)
 
 
 def _check_width_thresholds(config: Config) -> None:

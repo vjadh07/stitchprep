@@ -10,6 +10,8 @@ from stitchprep.core.garment import (
     PLACEMENTS,
     PlacementError,
     choose_size,
+    find_fabric,
+    find_placement,
     size_for_placement,
 )
 from stitchprep.core.io_raster import ArtworkError, artwork_size
@@ -114,6 +116,22 @@ def test_fabrics_are_the_fixed_list() -> None:
     assert tuple(FABRICS) == ("knit", "fleece", "woven")
     for fabric in FABRICS.values():
         assert fabric.label and fabric.examples
+
+
+def test_find_placement_gives_the_placement_by_name() -> None:
+    assert find_placement("sleeve") is PLACEMENTS["sleeve"]
+
+
+def test_find_fabric_gives_the_fabric_by_name() -> None:
+    assert find_fabric("fleece") is FABRICS["fleece"]
+
+
+def test_an_unknown_fabric_names_the_choices() -> None:
+    with pytest.raises(ConfigError) as caught:
+        find_fabric("silk")
+    assert str(caught.value) == (
+        "There is no fabric called 'silk'. Choose one of: knit, fleece, woven."
+    )
 
 
 def _png(width_px: int, height_px: int) -> bytes:

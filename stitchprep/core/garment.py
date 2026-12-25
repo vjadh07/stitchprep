@@ -98,7 +98,7 @@ def size_for_placement(name: str, art_size_px: tuple[int, int]) -> Sizing:
     The width is rounded down to a whole millimetre, so the height never passes the
     placement's limit.
     """
-    placement = _placement(name)
+    placement = find_placement(name)
     art_width_px, art_height_px = art_size_px
     if art_width_px <= 0 or art_height_px <= 0:
         raise PlacementError(f"The art has no size ({art_width_px} x {art_height_px} pixels).")
@@ -137,7 +137,7 @@ def choose_size(
     and the same choices always give the same size.
     """
     defaults = Config()
-    found = _placement(placement) if placement else None
+    found = find_placement(placement) if placement else None
     reason = None
     if found and width_mm is None:
         sizing = size_for_placement(found.key, art_size_px)
@@ -152,12 +152,22 @@ def choose_size(
     )
 
 
-def _placement(name: str) -> Placement:
+def find_placement(name: str) -> Placement:
+    """The placement by its name, or a PlacementError that lists the names."""
     placement = PLACEMENTS.get(name)
     if placement is None:
         choices = ", ".join(PLACEMENTS)
         raise PlacementError(f"There is no placement called {name!r}. Choose one of: {choices}.")
     return placement
+
+
+def find_fabric(name: str) -> Fabric:
+    """The fabric by its name, or a ConfigError that lists the names."""
+    fabric = FABRICS.get(name)
+    if fabric is None:
+        choices = ", ".join(FABRICS)
+        raise ConfigError(f"There is no fabric called {name!r}. Choose one of: {choices}.")
+    return fabric
 
 
 def _reason(placement: Placement, width: float, shrunk: bool) -> str:

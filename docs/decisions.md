@@ -224,3 +224,23 @@ Report
 - Fabric is one of a fixed list: knit (tees, polos, jersey), fleece or pile (fleece, terry, velvet), woven (twill, denim, canvas). Why: Viraj chose it; a list can drive stabilizer advice now and per-fabric stitch settings later, and free text can't be read reliably by rules.
 - `artwork_size()` reads the art's size from the file header and follows the EXIF rotation. Why: a phone photo is often saved sideways with a rotation tag, and `load_raster` turns it upright, so a size worked out from the raw header would swap width and height.
 - `choose_size()` decides the width and hoop for every caller: what was given, else the placement's, else the defaults. Why: the CLI and the API need the same rule, and one copy means the same art and choices always give the same size.
+
+## Analysis
+
+- `analyze()` looks at the art without Ink/Stitch and without making stitches, in 0.3 to 1.2 s on the fixtures. Why: a caller (the CLI, the API, any other program) can ask the right questions before spending the 8 to 80 s a version takes.
+- It works on one working copy of the art, at most 1 million pixels, made smaller but never bigger, and works out every size from it. Why: line widths scale with the design's width, so one look answers all five placements; scaling up adds no detail; and a pixel is still 0.25 mm on a 250 mm full back.
+- A JPEG is decoded straight at 1/2, 1/4 or 1/8 scale when the copy is smaller (Pillow's draft mode). Why: a 12 to 48 megapixel phone photo then takes a fraction of the time and memory.
+- Colors, background and flat-or-photo come from the same `quantize()` the design uses, with room for 12 colors. Why: the analysis and the design must agree on what the art is.
+- Flat art lists its own colors even past the limit; a photo lists the thread colors it would be cut to. Why: with flat art the question is which colors matter, and a photo's 12 k-means averages mean nothing to anyone.
+- A line's width is measured along its middle (the medial axis) as twice the distance to the edge, less half a pixel. Why: that is never more than half a pixel out and doesn't lean either way; "less one pixel" read the logo's 1.125 mm ring as 1.0 mm, right at the 1 mm limit.
+- A thin run only counts as a line if it is at least 3 times longer than it is wide and at least 10 px long. Why: sharp corners taper to a point too; on the fixtures their thin runs are at most 13 px long, while real lines run 20 to 800 px. Only spikes sharper than about 19 degrees pass, and those look like lines.
+- Solid shapes like a square or a dot have no narrowest line. Why: the number means one thing, the narrowest line, and a blob's widest point isn't a line.
+- Line widths are measured per thread color. Why: two colors' lines that touch end to end are separate shapes when stitched.
+- Line widths are only measured on flat art. Why: on a photo the color areas are k-means noise, and every one came out 1 pixel wide.
+- "Thin" means narrower than 1 mm, twice the fill test's inset. Why: a line narrower than that fails the fill test, so it is sewn as one running stitch or merged into a neighbor.
+- The thin share is by length along the middle lines, not by area. Why: a long hairline is a big part of how the art reads even though it covers little area.
+- The missing inputs are the placement (when no width was given either) and the fabric. Why: they are what a digitizer asks first; without them the size is a guess and the stabilizer is unknown.
+- A design that doesn't fit its hoop or placement is reported in the analysis, not raised; an unknown name or a bad number still raises. Why: saying what's wrong before running is the point of the analysis, but a typo is the caller's mistake.
+- `hoop_problem()` words every "doesn't fit the hoop" message, for the config, the image loader and the analysis. Why: the same design always gets the same sentence.
+- The CLI takes `--analyze` on the same command, and `--report` then writes the analysis JSON; `-o` with it is an error. Why: every choice flag then means the same in both modes, and an SVG flag that writes nothing would mislead.
+- The CLI takes `--fabric`, and shows it with the design. Why: the analysis uses it now, and the next build turns it into stabilizer advice in the report.

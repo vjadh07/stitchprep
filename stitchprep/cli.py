@@ -9,8 +9,9 @@ import sys
 from pathlib import Path
 
 from stitchprep import __version__
+from stitchprep.core import analyze as analysis
 from stitchprep.core.config import Config, ConfigError
-from stitchprep.core.garment import PLACEMENTS, choose_size
+from stitchprep.core.garment import FABRICS, PLACEMENTS, choose_size
 from stitchprep.core.io_raster import ArtworkError, artwork_size
 from stitchprep.core.pipeline import prepare
 from stitchprep.core.report import summary, to_json
@@ -49,6 +50,12 @@ def build_parser() -> argparse.ArgumentParser:
         "industry sizes, unless --width or --hoop is given",
     )
     parser.add_argument(
+        "--fabric",
+        choices=tuple(FABRICS),
+        help="what the garment is made of: "
+        + ", ".join(f"{fabric.key} ({fabric.examples})" for fabric in FABRICS.values()),
+    )
+    parser.add_argument(
         "--width",
         type=float,
         help=f"finished design width in mm (default: {defaults.target_width_mm:g}, "
@@ -76,16 +83,27 @@ def build_parser() -> argparse.ArgumentParser:
         "-o", "--output", type=Path, help="SVG to write (default: input name with .svg)"
     )
     parser.add_argument("--report", type=Path, help="JSON report to write")
+    parser.add_argument(
+        "--analyze",
+        action="store_true",
+        help="only look at the art: print what is in it, which placements it fits and "
+        "what is missing, without making the design (--report then writes the analysis)",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
-    problem = _input_problem(args.input)
+    problem = _input_problem(args.input) or _flag_problem(args)
     if problem:
         return _fail(problem)
+    if args.analyze:
+        return _analyze(args)
+    return _prepare(args)
 
+
+def _prepare(args: argparse.Namespace) -> int:
     try:
         size = choose_size(
             artwork_size(args.input),
@@ -108,22 +126,70 @@ def main(argv: list[str] | None = None) -> int:
     written = [(output, result.svg)]
     if args.report:
         written.append((args.report, to_json(result.report)))
-    for path, text in written:
-        problem = _write(path, text)
-        if problem:
-            return _fail(problem)
+    problem = _write_all(written)
+    if problem:
+        return _fail(problem)
 
-    print(f"stitchprep {__version__}")
-    print(f"  input       {args.input}")
+    _print_header(args)
     if size.placement:
         print(f"  placement   {size.placement.label}")
     if size.reason:
         print(f"              {size.reason}")
-    for line in summary(result.report):
+    if args.fabric:
+        fabric = FABRICS[args.fabric]
+        print(f"  fabric      {fabric.label} ({fabric.examples})")
+    _print_rest(summary(result.report), written)
+    return EXIT_OK
+
+
+def _analyze(args: argparse.Namespace) -> int:
+    try:
+        found = analysis.analyze(
+            args.input,
+            placement=args.placement,
+            width_mm=args.width,
+            hoop_mm=args.hoop,
+            max_colors=args.colors,
+            fabric=args.fabric,
+            thread_chart=args.threads,
+        )
+    except (ConfigError, ArtworkError) as error:
+        return _fail(str(error))
+
+    written = [(args.report, analysis.to_json(found))] if args.report else []
+    problem = _write_all(written)
+    if problem:
+        return _fail(problem)
+
+    _print_header(args)
+    _print_rest(analysis.summary(found), written)
+    return EXIT_OK
+
+
+def _print_header(args: argparse.Namespace) -> None:
+    print(f"stitchprep {__version__}")
+    print(f"  input       {args.input}")
+
+
+def _print_rest(lines: list[str], written: list[tuple[Path, str]]) -> None:
+    for line in lines:
         print(line)
     for path, _ in written:
         print(f"wrote {path}")
-    return EXIT_OK
+
+
+def _flag_problem(args: argparse.Namespace) -> str | None:
+    if args.analyze and args.output:
+        return "--analyze only looks at the art and makes no SVG, so leave out -o."
+    return None
+
+
+def _write_all(written: list[tuple[Path, str]]) -> str | None:
+    for path, text in written:
+        problem = _write(path, text)
+        if problem:
+            return problem
+    return None
 
 
 def _input_problem(path: Path) -> str | None:

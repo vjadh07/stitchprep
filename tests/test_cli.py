@@ -186,3 +186,81 @@ def test_an_unknown_placement_is_refused(capsys):
     with pytest.raises(SystemExit):
         main([str(LOGO), "--placement", "pocket"])
     assert "left_chest" in capsys.readouterr().err
+
+
+# Fabric and --analyze
+
+
+def test_the_fabric_is_shown_with_the_design(capsys, tmp_path):
+    code = main([str(LOGO), "--fabric", "fleece", "-o", str(tmp_path / "out.svg")])
+
+    assert code == 0
+    assert "fabric      fleece or pile (fleece, terry, velvet)" in capsys.readouterr().out
+
+
+def test_an_unknown_fabric_is_refused(capsys):
+    with pytest.raises(SystemExit):
+        main([str(LOGO), "--fabric", "silk"])
+    assert "knit" in capsys.readouterr().err
+
+
+def test_analyze_prints_what_it_found_and_makes_no_design(capsys, tmp_path):
+    art = tmp_path / "art.png"
+    shutil.copy(LOGO, art)
+
+    code = main([str(art), "--analyze"])
+
+    printed = capsys.readouterr().out
+    assert code == 0
+    assert "flat art, 4 colors found (max 6)" in printed
+    assert "placements" in printed
+    assert "left chest" in printed
+    assert "missing     2:" in printed
+    assert not (tmp_path / "art.svg").exists()
+
+
+def test_analyze_uses_the_choices(capsys):
+    code = main([str(LOGO), "--analyze", "--placement", "left_chest", "--fabric", "knit"])
+
+    printed = capsys.readouterr().out
+    assert code == 0
+    assert "90 mm wide, the usual width for a left chest." in printed
+    assert "missing     nothing" in printed
+
+
+def test_analyze_with_report_writes_the_analysis_json(capsys, tmp_path):
+    out = tmp_path / "analysis.json"
+
+    code = main([str(LOGO), "--analyze", "--report", str(out)])
+
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert code == 0
+    assert data["analysis_version"] == 1
+    assert len(data["placements"]) == 5
+    assert f"wrote {out}" in capsys.readouterr().out
+
+
+def test_analyze_reports_a_design_that_does_not_fit_without_failing(capsys):
+    code = main([str(LOGO), "--analyze", "--width", "150"])
+
+    printed = capsys.readouterr().out
+    assert code == 0
+    assert "does not fit" in printed
+    assert "wider than the 100 mm hoop" in printed
+
+
+def test_analyze_cannot_write_an_svg(capsys, tmp_path):
+    code = main([str(LOGO), "--analyze", "-o", str(tmp_path / "out.svg")])
+
+    assert code == 2
+    assert "--analyze" in capsys.readouterr().err
+
+
+def test_analyze_of_a_broken_file_is_a_plain_error(capsys, tmp_path):
+    broken = tmp_path / "broken.png"
+    broken.write_bytes(b"not an image")
+
+    code = main([str(broken), "--analyze"])
+
+    assert code == 2
+    assert "Could not read the artwork" in capsys.readouterr().err

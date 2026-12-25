@@ -3,7 +3,7 @@ import math
 
 import pytest
 
-from stitchprep.core.config import Config, ConfigError
+from stitchprep.core.config import Config, ConfigError, hoop_problem
 
 POSITIVE_FIELDS = [
     "target_width_mm",
@@ -119,6 +119,35 @@ def test_design_wider_than_the_hoop_is_an_error():
 
 def test_design_exactly_as_wide_as_the_hoop_is_allowed():
     assert Config(target_width_mm=100.0, hoop_width_mm=100.0).target_width_mm == 100.0
+
+
+def test_a_design_inside_the_hoop_has_no_hoop_problem():
+    assert hoop_problem(100.0, 100.0, (100.0, 100.0)) is None
+
+
+def test_hoop_problem_says_when_a_design_is_too_wide():
+    assert hoop_problem(120.0, 50.0, (100.0, 100.0)) == (
+        "Design width 120 mm is wider than the 100 mm hoop. "
+        "Lower the width or use a bigger hoop."
+    )
+
+
+def test_hoop_problem_says_when_a_design_is_too_tall():
+    assert hoop_problem(90.0, 130.04, (100.0, 100.0)) == (
+        "At 90 mm wide this design is 130.0 mm tall, taller than the 100 mm hoop. "
+        "Lower the width or use a bigger hoop."
+    )
+
+
+def test_hoop_problem_checks_only_the_width_when_the_height_is_not_known():
+    assert hoop_problem(90.0, None, (100.0, 50.0)) is None
+
+
+def test_the_config_error_for_a_wide_design_is_the_hoop_problem():
+    with pytest.raises(ConfigError) as error:
+        Config(target_width_mm=120.0, hoop_width_mm=100.0)
+
+    assert str(error.value) == hoop_problem(120.0, None, (100.0, 100.0))
 
 
 def test_running_stitch_limit_must_be_below_satin_limit():

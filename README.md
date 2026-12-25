@@ -100,6 +100,39 @@ wrote out.json
 Shape numbers like 1.7 (color 1, shape 7 in stitch order) match the path labels in the
 SVG, so you can find each one in Inkscape.
 
+To only look at the art first, add `--analyze`. It makes no design and no SVG, and takes
+about a second because it never runs Ink/Stitch. It says whether the art is flat or a
+photo, which colors and background it has, how narrow its lines get at every placement's
+size, and which choices are still missing: a placement (or a width), and the fabric
+(`--fabric knit`, `fleece` or `woven`). With `--report` it writes this as JSON.
+
+```
+stitchprep text.png --analyze --placement left_chest
+```
+
+```
+stitchprep 0.0.1
+  input       text.png
+  art         800 x 800 px, flat art, 2 colors found (max 6):
+              #141414   65%  Black (PES 20)
+              #e4572e   35%  Vermilion (PES 28)
+  background  #faf6ee, left unstitched
+  size        90 x 90 mm (hoop 100 x 100 mm), fits, narrowest line 0.2 mm, 66% of lines under 1 mm
+              90 mm wide, the usual width for a left chest.
+  placements
+              left chest  90 x 90 mm       narrowest line 0.2 mm, 66% of lines under 1 mm
+              sleeve      75 x 75 mm       narrowest line 0.1 mm, 74% of lines under 1 mm
+              cap front   57 x 57 mm       narrowest line 0.1 mm, 98% of lines under 1 mm
+              full front  152 x 152 mm     narrowest line 0.3 mm, 38% of lines under 1 mm
+              full back   250 x 250 mm     narrowest line 0.5 mm, 19% of lines under 1 mm
+  missing     1:
+              fabric: No fabric was given. The fabric decides which stabilizer to use.
+```
+
+Lines under 1 mm are too narrow for a fill, so they are sewn as one running stitch or
+merged into a neighbor. The analysis is a quick look; the report from the real run is
+still the final word on what gets stitched.
+
 Thread names come from a thread chart. The default is the 64 colors PES files use, with
 Brother's names. To match against another brand, pass any GIMP palette (`.gpl`) file,
 for example one of the brand charts that come with Ink/Stitch (Madeira, Isacord, and

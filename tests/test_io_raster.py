@@ -5,7 +5,7 @@ import pytest
 from PIL import Image
 
 from stitchprep.core.config import Config
-from stitchprep.core.io_raster import ArtworkError, load_raster
+from stitchprep.core.io_raster import ArtworkError, load_raster, load_working_copy
 
 
 def _encode(image: Image.Image, fmt: str = "PNG", **options) -> bytes:
@@ -124,3 +124,72 @@ def test_arrays_are_read_only():
 
 def test_artwork_error_is_a_value_error():
     assert issubclass(ArtworkError, ValueError)
+
+
+# The working copy, for a quick look at the art
+
+
+def _sideways_jpg(width_px: int, height_px: int) -> bytes:
+    image = Image.new("RGB", (width_px, height_px), "white")
+    image.paste((200, 0, 0), (0, 0, width_px // 2, height_px))  # left half red
+    exif = image.getexif()
+    exif[0x0112] = 6  # stored sideways, shown turned 90 degrees clockwise
+    return _encode(image, "JPEG", exif=exif)
+
+
+def test_working_copy_of_big_art_is_made_smaller_and_keeps_its_shape():
+    art = _encode(Image.new("RGB", (2000, 1000), "red"))
+
+    copy, art_size = load_working_copy(art, max_pixels=200_000)
+
+    height, width = copy.opaque.shape
+    assert width * height <= 200_000
+    assert width / height == pytest.approx(2.0, abs=0.01)
+    assert art_size == (2000, 1000)
+
+
+def test_working_copy_of_small_art_is_never_made_bigger():
+    art = _encode(Image.new("RGB", (120, 80), "red"))
+
+    copy, art_size = load_working_copy(art, max_pixels=1_000_000)
+
+    assert copy.rgb.shape == (80, 120, 3)
+    assert art_size == (120, 80)
+
+
+def test_working_copy_of_a_sideways_photo_is_upright():
+    art = _sideways_jpg(1600, 800)  # stored wide, shown tall
+
+    copy, art_size = load_working_copy(art, max_pixels=100_000)
+
+    assert art_size == (800, 1600)
+    height, width = copy.opaque.shape
+    assert height > width
+    # Turned clockwise, the stored left half (red) is now the top half.
+    assert copy.rgb[height // 4, width // 2, 0] > 150
+    assert copy.rgb[height // 4, width // 2, 1] < 80
+    assert copy.rgb[3 * height // 4, width // 2, 1] > 200
+
+
+def test_working_copy_keeps_transparency():
+    image = Image.new("RGBA", (100, 100), (0, 0, 0, 0))
+    image.paste((0, 0, 255, 255), (0, 0, 50, 100))
+
+    copy, _ = load_working_copy(_encode(image), max_pixels=1_000_000)
+
+    assert copy.opaque[:, :45].all()
+    assert not copy.opaque[:, 55:].any()
+
+
+def test_working_copy_arrays_are_read_only():
+    copy, _ = load_working_copy(_encode(Image.new("RGB", (50, 50), "red")), max_pixels=10_000)
+
+    assert not copy.rgb.flags.writeable
+    assert not copy.opaque.flags.writeable
+
+
+def test_working_copy_of_a_broken_file_is_an_artwork_error():
+    whole = _encode(Image.effect_noise((400, 400), 60).convert("RGB"))
+
+    with pytest.raises(ArtworkError, match="Could not read"):
+        load_working_copy(whole[: len(whole) // 2], max_pixels=10_000)
