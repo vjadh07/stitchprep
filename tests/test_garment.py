@@ -35,6 +35,13 @@ def test_placements_are_the_five_agreed_ones() -> None:
     assert tuple(PLACEMENTS) == ("left_chest", "sleeve", "cap_front", "full_front", "full_back")
 
 
+def test_placement_sizes_are_floats_like_every_other_length() -> None:
+    # A report keeps the hoop as given: 100 and 100.0 would write different JSON.
+    for placement in PLACEMENTS.values():
+        sizes = (placement.default_width_mm, placement.max_width_mm, placement.max_height_mm)
+        assert all(isinstance(size, float) for size in (*sizes, *placement.hoop_mm))
+
+
 def test_placements_cannot_be_changed() -> None:
     with pytest.raises(TypeError):
         PLACEMENTS["left_chest"] = PLACEMENTS["sleeve"]  # type: ignore[index]

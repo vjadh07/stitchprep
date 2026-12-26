@@ -85,15 +85,17 @@ class ChosenSize:
     reason: str | None
 
 
+# Sizes are floats like every other length, so a report written with a placement's hoop
+# reads the same as one written with a hoop given by hand (100.0, not 100).
 PLACEMENTS = MappingProxyType(
     {
         placement.key: placement
         for placement in (
-            Placement("left_chest", "left chest", 90, 100, 100, (100, 100)),
-            Placement("sleeve", "sleeve", 75, 95, 95, (100, 100)),
-            Placement("cap_front", "cap front", 100, 127, 57, (130, 180)),
-            Placement("full_front", "full front", 250, 254, 152, (298, 380)),
-            Placement("full_back", "full back", 250, 254, 305, (298, 380)),
+            Placement("left_chest", "left chest", 90.0, 100.0, 100.0, (100.0, 100.0)),
+            Placement("sleeve", "sleeve", 75.0, 95.0, 95.0, (100.0, 100.0)),
+            Placement("cap_front", "cap front", 100.0, 127.0, 57.0, (130.0, 180.0)),
+            Placement("full_front", "full front", 250.0, 254.0, 152.0, (298.0, 380.0)),
+            Placement("full_back", "full back", 250.0, 254.0, 305.0, (298.0, 380.0)),
         )
     }
 )
