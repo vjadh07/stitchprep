@@ -118,7 +118,7 @@ def _prepare(args: argparse.Namespace) -> int:
             hoop_height_mm=size.hoop_mm[1],
             thread_chart=args.threads,
         )
-        result = prepare(args.input, config)
+        result = prepare(args.input, config, placement=args.placement, fabric=args.fabric)
     except (ConfigError, ArtworkError) as error:
         return _fail(str(error))
 
@@ -135,9 +135,6 @@ def _prepare(args: argparse.Namespace) -> int:
         print(f"  placement   {size.placement.label}")
     if size.reason:
         print(f"              {size.reason}")
-    if args.fabric:
-        fabric = FABRICS[args.fabric]
-        print(f"  fabric      {fabric.label} ({fabric.examples})")
     _print_rest(summary(result.report), written)
     return EXIT_OK
 

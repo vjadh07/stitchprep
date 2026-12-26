@@ -7,12 +7,9 @@ from stitchprep.core.cleanup import Removal
 from stitchprep.core.config import Config
 from stitchprep.core.estimate import StitchEstimate
 from stitchprep.core.params import FillParams, RunningParams
-from stitchprep.core.report import (
-    TRIM_COST_STITCHES,
-    build_report,
-    summary,
-    to_json,
-)
+from stitchprep.core.config import ConfigError
+from stitchprep.core.garment import FABRICS
+from stitchprep.core.report import build_report, summary, to_json
 from stitchprep.core.rules import Change, Shape, StitchLayer, StitchType
 from stitchprep.core.threads import load_chart
 
@@ -46,6 +43,8 @@ def report_for(
     colors_found=2,
     is_flat_art=True,
     config=CONFIG,
+    placement=None,
+    fabric=None,
 ):
     return build_report(
         layers,
@@ -59,12 +58,9 @@ def report_for(
         changes=changes,
         colors_found=colors_found,
         is_flat_art=is_flat_art,
+        placement=placement,
+        fabric=fabric,
     )
-
-
-def _warning(report, kind):
-    matches = [warning for warning in report.warnings if warning.kind == kind]
-    return matches[0] if matches else None
 
 
 def test_colors_are_listed_in_stitch_order_with_their_nearest_thread():
@@ -112,7 +108,8 @@ def test_specks_are_summed_per_color_and_filled_gaps_have_no_color():
 
 
 def test_every_rule_change_is_listed_with_its_reason():
-    change = Change("merged", "too thin", ORANGE, NAVY, 0.4, (10.0, 12.5), 0.2, 2.0)
+    strip = box(9, 12.4, 11, 12.6)
+    change = Change("merged", "too thin", ORANGE, NAVY, 0.4, (10.0, 12.5), 0.2, 2.0, strip, True)
 
     report = report_for(changes=(change,))
 
@@ -126,35 +123,12 @@ def test_every_rule_change_is_listed_with_its_reason():
     assert line.center_mm == (10.0, 12.5)
 
 
-def test_warns_when_the_artwork_has_more_colors_than_the_limit():
-    flat = report_for(colors_found=5, config=Config(max_colors=2))
-    photo = report_for(colors_found=12, is_flat_art=False, config=Config(max_colors=2))
+def test_warnings_are_the_engines_advice_with_codes_and_severity():
+    report = report_for(colors_found=5, config=Config(max_colors=2))
 
-    assert "5 colors" in _warning(flat, "too many colors").message
-    assert "photo or gradient" in _warning(photo, "too many colors").message
-    assert _warning(report_for(), "too many colors") is None
-
-
-def test_warns_about_details_near_the_minimum_size_with_their_shape_numbers():
-    # The 1.5 mm line is under twice the 1 mm minimum feature size.
-    warning = _warning(report_for(), "near minimum size")
-
-    assert warning.shapes == ("2.2",)
-
-
-def test_lists_satin_candidates_by_shape_number():
-    warning = _warning(report_for(), "satin candidates")
-
-    assert warning.shapes == ("1.2",)
-
-
-def test_warns_when_trims_add_more_than_a_quarter_to_the_sewing_time():
-    many = StitchEstimate(total=1000, per_color=(500, 500), trims=3, color_changes=1)
-    few = StitchEstimate(total=1000, per_color=(500, 500), trims=2, color_changes=1)
-
-    assert 3 * TRIM_COST_STITCHES > 0.25 * 1000 >= 2 * TRIM_COST_STITCHES
-    assert "3 trims" in _warning(report_for(estimate=many), "too many trims").message
-    assert _warning(report_for(estimate=few), "too many trims") is None
+    codes = [(warning.code, warning.severity) for warning in report.warnings]
+    assert codes[0] == ("too_many_colors", "warning")
+    assert ("satin_candidates", "info") in codes
 
 
 def test_a_clean_design_has_no_warnings():
@@ -164,13 +138,44 @@ def test_a_clean_design_has_no_warnings():
     assert report_for(layers=layers, estimate=estimate, colors_found=1).warnings == ()
 
 
+def test_the_fabric_gives_its_stabilizer_and_the_placement_is_kept():
+    report = report_for(placement="left_chest", fabric="fleece")
+
+    assert (report.placement, report.fabric) == ("left_chest", "fleece")
+    assert report.stabilizer == FABRICS["fleece"].stabilizer
+
+
+def test_without_a_fabric_there_is_no_stabilizer():
+    report = report_for()
+
+    assert (report.placement, report.fabric, report.stabilizer) == (None, None, None)
+
+
+@pytest.mark.parametrize("choice", [{"placement": "pocket"}, {"fabric": "silk"}])
+def test_an_unknown_placement_or_fabric_is_refused(choice):
+    with pytest.raises(ConfigError):
+        report_for(**choice)
+
+
 def test_json_has_everything_and_calls_the_stitch_count_an_estimate():
     data = json.loads(to_json(report_for()))
 
     assert data["estimated_stitches"] == 4321
     assert data["colors"][0]["thread"] == "Prussian Blue (PES 1)"
-    assert {warning["kind"] for warning in data["warnings"]} >= {"satin candidates"}
-    assert data["report_version"] == 1
+    assert {warning["code"] for warning in data["warnings"]} >= {"satin_candidates"}
+    assert data["report_version"] == 2
+
+
+def test_json_gives_each_warning_its_code_severity_and_suggestion():
+    report = report_for(colors_found=5, config=Config(max_colors=2), fabric="knit")
+    data = json.loads(to_json(report))
+
+    colors = data["warnings"][0]
+    assert colors["code"] == "too_many_colors" and colors["severity"] == "warning"
+    assert colors["suggestion"] == {"setting": "max_colors", "value": 5}
+    satin = next(item for item in data["warnings"] if item["code"] == "satin_candidates")
+    assert satin["suggestion"] is None and satin["shapes"] == ["1.2"]
+    assert data["stabilizer"]["backing"] == "cut-away"
 
 
 def test_summary_reads_as_plain_lines():
@@ -181,6 +186,22 @@ def test_summary_reads_as_plain_lines():
     assert "Prussian Blue (PES 1)" in text
     assert "1 trim" in text
     assert "warnings" in text
+    assert "satin_candidates (info):" in text
+
+
+def test_summary_tells_how_to_try_a_suggestion():
+    text = "\n".join(summary(report_for(colors_found=5, config=Config(max_colors=2))))
+
+    assert "too_many_colors (warning):" in text
+    assert "Try --colors 5." in text
+
+
+def test_summary_gives_the_stabilizer_when_the_fabric_is_known():
+    text = "\n".join(summary(report_for(fabric="woven")))
+
+    assert "fabric      woven (twill, denim, canvas)" in text
+    assert f"stabilizer  {FABRICS['woven'].stabilizer.advice}" in text
+    assert "stabilizer" not in "\n".join(summary(report_for()))
 
 
 @pytest.mark.parametrize("total, shown", [(4321, "4,300"), (49, "50"), (0, "0")])

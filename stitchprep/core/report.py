@@ -1,13 +1,10 @@
 """The report: what the engine changed in the artwork, and what to expect when it is
-stitched. build_report collects it, to_json writes it for the API and the web app
-later, and summary turns it into the plain lines the CLI prints.
+stitched. build_report collects it, to_json writes it for the API and the web app, and
+summary turns it into the plain lines the CLI prints.
 
-Warnings (from the spec):
-- too many colors: the artwork had more colors than max_colors.
-- near minimum size: shapes shorter than NEAR_MIN_FACTOR times min_feature_mm. They are
-  stitched, but may not read clearly.
-- satin candidates: long narrow fills that will look better as satin, once it exists.
-- too many trims: trims add more than TRIM_TIME_SHARE to the sewing time.
+Its warnings are advice (advice.py): each has a code, a severity and at most one
+suggested setting. Report version 2 added those, plus the placement, the fabric and the
+fabric's stabilizer.
 
 Shapes are named by number, like "2.14": thread color 2, shape 14 in stitch order.
 That is the same number as in the SVG's labels, so a warning points at a shape you can
@@ -19,27 +16,22 @@ import json
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 
+from stitchprep.core.advice import Advice, DesignFacts, report_advice
 from stitchprep.core.cleanup import Removal
 from stitchprep.core.colors import RGB, to_hex
 from stitchprep.core.config import Config
 from stitchprep.core.estimate import StitchEstimate
+from stitchprep.core.garment import FABRICS, Stabilizer, find_fabric, find_placement
 from stitchprep.core.rules import Change, StitchLayer, StitchType
 from stitchprep.core.threads import ThreadChart, nearest_thread
 
-REPORT_VERSION = 1
-
-# Shapes shorter than this many times min_feature_mm are close to the limit.
-NEAR_MIN_FACTOR = 2.0
-
-# A trim (lock stitches, cut, move, tie in) takes about as long as sewing this many
-# stitches. Sources give 3 to 12 seconds per trim; 120 stitches is a common rule of thumb.
-TRIM_COST_STITCHES = 120
-
-# Warn when trims add more than this share to the sewing time.
-TRIM_TIME_SHARE = 0.25
+REPORT_VERSION = 2
 
 # The summary lists at most this many shape numbers per warning.
 SHOWN_SHAPES = 10
+
+# How the summary tells someone at the command line to try a suggestion.
+SUGGESTION_FLAGS = {"width_mm": "--width", "max_colors": "--colors"}
 
 
 @dataclass(frozen=True)
@@ -72,18 +64,14 @@ class ChangeLine:
 
 
 @dataclass(frozen=True)
-class ReportWarning:
-    kind: str
-    message: str
-    shapes: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
 class Report:
     report_version: int
     width_mm: float
     height_mm: float
     hoop_mm: tuple[float, float]
+    placement: str | None  # placement key, as given; it changes no stitches
+    fabric: str | None  # fabric key, as given; it changes no stitches
+    stabilizer: Stabilizer | None  # what to stitch the fabric with, when it is known
     max_colors: int
     thread_chart: str
     background: str | None
@@ -96,7 +84,7 @@ class Report:
     color_changes: int
     specks: tuple[SpeckLine, ...]
     changes: tuple[ChangeLine, ...]
-    warnings: tuple[ReportWarning, ...]
+    warnings: tuple[Advice, ...]  # warnings first, then info
 
 
 def build_report(
@@ -112,13 +100,22 @@ def build_report(
     changes: tuple[Change, ...],
     colors_found: int,
     is_flat_art: bool,
+    placement: str | None = None,
+    fabric: str | None = None,
 ) -> Report:
+    if placement is not None:
+        find_placement(placement)
+    stabilizer = find_fabric(fabric).stabilizer if fabric is not None else None
     shapes = [shape for layer in layers for shape in layer.shapes]
+    facts = DesignFacts(size_mm, placement, colors_found, is_flat_art)
     return Report(
         report_version=REPORT_VERSION,
         width_mm=size_mm[0],
         height_mm=size_mm[1],
         hoop_mm=(config.hoop_width_mm, config.hoop_height_mm),
+        placement=placement,
+        fabric=fabric,
+        stabilizer=stabilizer,
         max_colors=config.max_colors,
         thread_chart=chart.name,
         background=to_hex(background) if background else None,
@@ -131,7 +128,7 @@ def build_report(
         color_changes=estimate.color_changes,
         specks=_speck_lines(removals, speck_palette),
         changes=tuple(_change_line(change) for change in changes),
-        warnings=_warnings(layers, estimate, config, colors_found, is_flat_art),
+        warnings=report_advice(layers, estimate, changes, config, facts),
     )
 
 
@@ -150,6 +147,7 @@ def summary(report: Report) -> list[str]:
     lines = [
         f"  size        {report.width_mm:g} x {report.height_mm:g} mm "
         f"(hoop {report.hoop_mm[0]:g} x {report.hoop_mm[1]:g} mm)",
+        *_fabric_summary(report),
         f"  colors      {len(report.colors)} of max {report.max_colors}, "
         f"nearest threads from {report.thread_chart}:",
         *(_color_summary(line) for line in report.colors),
@@ -220,81 +218,6 @@ def _change_line(change: Change) -> ChangeLine:
     )
 
 
-def _warnings(
-    layers: tuple[StitchLayer, ...],
-    estimate: StitchEstimate,
-    config: Config,
-    colors_found: int,
-    is_flat_art: bool,
-) -> tuple[ReportWarning, ...]:
-    found = [
-        _color_warning(len(layers), config.max_colors, colors_found, is_flat_art),
-        _near_minimum_warning(layers, config.min_feature_mm),
-        _satin_warning(layers),
-        _trim_warning(estimate),
-    ]
-    return tuple(warning for warning in found if warning)
-
-
-def _color_warning(
-    colors: int, max_colors: int, colors_found: int, is_flat_art: bool
-) -> ReportWarning | None:
-    if colors_found <= max_colors:
-        return None
-    if is_flat_art:
-        message = (
-            f"The artwork has {colors_found} colors and the limit is {max_colors}. The "
-            "closest colors were merged, each into the bigger one."
-        )
-    else:
-        message = (
-            f"The artwork is a photo or gradient, so it was reduced to {colors} thread "
-            "colors. Check that it still reads well."
-        )
-    return ReportWarning("too many colors", message)
-
-
-def _near_minimum_warning(
-    layers: tuple[StitchLayer, ...], min_feature_mm: float
-) -> ReportWarning | None:
-    limit = NEAR_MIN_FACTOR * min_feature_mm
-    small = _numbers(layers, lambda shape: shape.length_mm < limit)
-    if not small:
-        return None
-    message = f"{_count(len(small), 'shape')} under {limit:g} mm may not show clearly."
-    return ReportWarning("near minimum size", message, small)
-
-
-def _satin_warning(layers: tuple[StitchLayer, ...]) -> ReportWarning | None:
-    candidates = _numbers(layers, lambda shape: shape.satin_candidate)
-    if not candidates:
-        return None
-    fills = _count(len(candidates), "long narrow fill")
-    message = f"{fills} would look better as satin, which comes later."
-    return ReportWarning("satin candidates", message, candidates)
-
-
-def _trim_warning(estimate: StitchEstimate) -> ReportWarning | None:
-    trim_time = estimate.trims * TRIM_COST_STITCHES
-    if estimate.total <= 0 or trim_time <= TRIM_TIME_SHARE * estimate.total:
-        return None
-    share = round(100 * trim_time / estimate.total)
-    message = (
-        f"{_count(estimate.trims, 'trim')} add about {share}% to the sewing time (a trim "
-        f"takes about as long as {TRIM_COST_STITCHES} stitches)."
-    )
-    return ReportWarning("too many trims", message)
-
-
-def _numbers(layers: tuple[StitchLayer, ...], test) -> tuple[str, ...]:
-    return tuple(
-        f"{color}.{number}"
-        for color, layer in enumerate(layers, start=1)
-        for number, shape in enumerate(layer.shapes, start=1)
-        if test(shape)
-    )
-
-
 def _color_summary(line: ColorLine) -> str:
     return (
         f"              {line.number} {line.color}  {line.thread}  dE {line.delta_e:.1f}  "
@@ -302,13 +225,26 @@ def _color_summary(line: ColorLine) -> str:
     )
 
 
-def _warning_summary(warning: ReportWarning) -> str:
-    text = f"              {warning.kind}: {warning.message}"
-    if not warning.shapes:
-        return text
-    shown = ", ".join(warning.shapes[:SHOWN_SHAPES])
-    more = len(warning.shapes) - SHOWN_SHAPES
-    return f"{text} Shapes {shown}" + (f" and {more} more." if more > 0 else ".")
+def _fabric_summary(report: Report) -> list[str]:
+    if report.fabric is None or report.stabilizer is None:
+        return []
+    fabric = FABRICS[report.fabric]
+    return [
+        f"  fabric      {fabric.label} ({fabric.examples})",
+        f"  stabilizer  {report.stabilizer.advice}",
+    ]
+
+
+def _warning_summary(warning: Advice) -> str:
+    text = f"              {warning.code} ({warning.severity}): {warning.message}"
+    if warning.shapes:
+        shown = ", ".join(warning.shapes[:SHOWN_SHAPES])
+        more = len(warning.shapes) - SHOWN_SHAPES
+        text += f" Shapes {shown}" + (f" and {more} more." if more > 0 else ".")
+    if warning.suggestion:
+        flag = SUGGESTION_FLAGS[warning.suggestion.setting]
+        text += f" Try {flag} {warning.suggestion.value:g}."
+    return text
 
 
 def _about(count: int) -> str:

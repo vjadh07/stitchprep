@@ -13,6 +13,7 @@ from stitchprep.core.garment import (
     find_fabric,
     find_placement,
     size_for_placement,
+    widest_width,
 )
 from stitchprep.core.io_raster import ArtworkError, artwork_size
 
@@ -213,3 +214,37 @@ def test_a_given_width_skips_the_placement_size_check() -> None:
 def test_an_unknown_placement_is_refused_even_with_a_width() -> None:
     with pytest.raises(PlacementError):
         choose_size(SQUARE, placement="pocket", width_mm=50)
+
+
+def test_every_fabric_has_stabilizer_advice() -> None:
+    for fabric in FABRICS.values():
+        assert fabric.stabilizer.backing in ("cut-away", "tear-away")
+        assert fabric.stabilizer.advice.endswith(".")
+
+
+def test_knits_get_cut_away_and_pile_gets_a_topping_too() -> None:
+    knit, fleece, woven = (FABRICS[name].stabilizer for name in ("knit", "fleece", "woven"))
+    assert (knit.backing, knit.topping) == ("cut-away", None)
+    assert (fleece.backing, fleece.topping) == ("cut-away", "water-soluble")
+    assert (woven.backing, woven.topping) == ("tear-away", None)
+
+
+def test_the_widest_width_is_the_hoop_width_for_wide_art() -> None:
+    assert widest_width((800, 400), (100, 100)) == 100
+
+
+def test_the_widest_width_keeps_tall_art_inside_the_hoop() -> None:
+    # Twice as tall as wide: 100 mm of hoop height allows 50 mm of width.
+    assert widest_width((400, 800), (100, 100)) == 50
+
+
+def test_the_widest_width_stays_inside_the_placement_too() -> None:
+    # A sleeve takes 95 x 95 mm at most, inside its 100 x 100 mm hoop.
+    assert widest_width(SQUARE, (100, 100), "sleeve") == 95
+    assert widest_width(SQUARE, (100, 100), "cap_front") == 57
+
+
+def test_the_widest_width_is_rounded_down_to_a_whole_millimetre() -> None:
+    # 3 wide by 4 tall in a 100 mm tall hoop: 75 mm; 3 by 3.9 would be 76.9 mm.
+    assert widest_width((300, 400), (100, 100)) == 75
+    assert widest_width((300, 390), (100, 100)) == 76

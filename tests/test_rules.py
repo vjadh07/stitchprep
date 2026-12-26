@@ -4,7 +4,13 @@ from shapely.ops import unary_union
 
 from stitchprep.core.config import Config
 from stitchprep.core.io_raster import ArtworkError
-from stitchprep.core.rules import StitchType, apply_rules, measure_length, measure_width
+from stitchprep.core.rules import (
+    StitchType,
+    apply_rules,
+    measure_length,
+    measure_width,
+    scale_to_keep,
+)
 from stitchprep.core.vectorize import ColorLayer
 
 NAVY = (29, 43, 83)
@@ -242,3 +248,44 @@ def test_layer_order_and_colors_are_kept():
     layers, _ = run((NAVY, [box(10, 10, 30, 30)]), (ORANGE, [box(40, 10, 60, 30)]))
 
     assert [layer.color for layer in layers] == [NAVY, ORANGE]
+
+
+def _sliver_change():
+    navy = box(10, 10, 30, 20)
+    sliver = box(10, 20, 30, 20.3)
+    orange = box(10, 20.3, 25, 30)
+    [change] = run((NAVY, [navy]), (WHITE, [sliver]), (ORANGE, [orange]))[1]
+    return change
+
+
+def _dot_change():
+    [change] = run((NAVY, [box(10, 10, 30, 30)]), (ORANGE, [box(40, 40, 40.8, 40.8)]))[1]
+    return change
+
+
+def test_a_dropped_shape_keeps_its_outline_and_where_it_sat():
+    sliver, dot = _sliver_change(), _dot_change()
+
+    assert sliver.area.area == pytest.approx(6.0, abs=0.01)
+    assert sliver.between_colors is True
+    assert dot.area.area == pytest.approx(0.64, abs=0.01)
+    assert dot.between_colors is False
+
+
+def test_a_sliver_is_kept_once_it_is_wide_enough_to_fill():
+    # 0.3 mm wide between two colors: it fills once it is over 1 mm, 2 x the 0.5 mm inset.
+    scale = scale_to_keep(_sliver_change(), Config(), max_scale=5.0)
+
+    assert scale == pytest.approx(1.0 / 0.3, abs=0.01)
+
+
+def test_a_dot_on_fabric_is_kept_once_it_reaches_the_minimum_size():
+    # 0.8 mm across, on fabric: at 1 mm it is big enough, and sews as a short line.
+    scale = scale_to_keep(_dot_change(), Config(), max_scale=5.0)
+
+    assert scale == pytest.approx(1.25, abs=0.01)
+
+
+def test_no_scale_keeps_a_shape_that_needs_more_than_the_most_allowed():
+    assert scale_to_keep(_sliver_change(), Config(), max_scale=3.0) is None
+    assert scale_to_keep(_dot_change(), Config(), max_scale=1.0) is None

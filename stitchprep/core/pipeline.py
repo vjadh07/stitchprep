@@ -1,6 +1,8 @@
 """One function that runs the whole engine: prepare(artwork, config) -> result.
 
-This is what the CLI calls today and what the API will call later."""
+The CLI and the API both call it. The placement and fabric change no stitches: the
+report records them, gives the fabric's stabilizer, and keeps any suggested width inside
+the placement."""
 
 from __future__ import annotations
 
@@ -11,6 +13,7 @@ from stitchprep.core.cleanup import Removal, remove_specks
 from stitchprep.core.colors import RGB, quantize
 from stitchprep.core.config import Config
 from stitchprep.core.estimate import StitchEstimate, estimate
+from stitchprep.core.garment import find_fabric, find_placement
 from stitchprep.core.inkstitch_out import write_svg
 from stitchprep.core.io_raster import load_raster
 from stitchprep.core.order import order_shapes
@@ -35,9 +38,20 @@ class PrepareResult:
     report: Report  # everything above in report form, plus warnings
 
 
-def prepare(source: Path | str | bytes, config: Config | None = None) -> PrepareResult:
+def prepare(
+    source: Path | str | bytes,
+    config: Config | None = None,
+    *,
+    placement: str | None = None,
+    fabric: str | None = None,
+) -> PrepareResult:
     config = config or Config()
-    chart = load_chart(config.thread_chart)  # first, so a bad chart fails before heavy work
+    # Names and the chart first, so a bad choice fails before the heavy work.
+    if placement is not None:
+        find_placement(placement)
+    if fabric is not None:
+        find_fabric(fabric)
+    chart = load_chart(config.thread_chart)
     raster = load_raster(source, config)
     quantized = quantize(raster, config)
     cleaned, removals = remove_specks(quantized, config)
@@ -58,6 +72,8 @@ def prepare(source: Path | str | bytes, config: Config | None = None) -> Prepare
         changes=changes,
         colors_found=quantized.colors_found,
         is_flat_art=quantized.is_flat_art,
+        placement=placement,
+        fabric=fabric,
     )
     return PrepareResult(
         svg=write_svg(layers, raster.width_mm, raster.height_mm, threads=threads),

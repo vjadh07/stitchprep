@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw
 
 from stitchprep.core.analyze import ANALYSIS_VERSION, Analysis, analyze, summary, to_json
 from stitchprep.core.config import ConfigError, hoop_problem
-from stitchprep.core.garment import PLACEMENTS, PlacementError
+from stitchprep.core.garment import FABRICS, PLACEMENTS, PlacementError
 from stitchprep.core.io_raster import ArtworkError
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -50,7 +50,7 @@ def check(analysis: Analysis, placement: str):
 
 
 def test_the_logo_is_flat_art_with_its_four_colors(logo: Analysis) -> None:
-    assert logo.analysis_version == ANALYSIS_VERSION == 1
+    assert logo.analysis_version == ANALYSIS_VERSION == 2
     assert logo.art_px == (800, 800)
     assert logo.flat_art is True
     assert logo.colors_found == 4
@@ -203,6 +203,14 @@ def test_nothing_is_missing_with_a_placement_and_a_fabric() -> None:
     assert analysis.missing == ()
 
 
+def test_the_fabric_gives_its_stabilizer(logo: Analysis) -> None:
+    analysis = analyze(FIXTURES / "logo.png", fabric="fleece")
+
+    assert analysis.stabilizer == FABRICS["fleece"].stabilizer
+    assert f"  stabilizer  {FABRICS['fleece'].stabilizer.advice}" in summary(analysis)
+    assert logo.stabilizer is None
+
+
 # Bad choices and bad art
 
 
@@ -254,7 +262,8 @@ def test_a_broken_file_is_refused() -> None:
 def test_to_json_writes_every_field(logo: Analysis) -> None:
     data = json.loads(to_json(logo))
 
-    assert data["analysis_version"] == 1
+    assert data["analysis_version"] == 2
+    assert data["stabilizer"] is None
     assert data["size"]["width_mm"] == 90
     assert len(data["placements"]) == 5
     assert data["missing"][0]["name"] == "placement"

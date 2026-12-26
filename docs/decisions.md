@@ -244,3 +244,18 @@ Report
 - `hoop_problem()` words every "doesn't fit the hoop" message, for the config, the image loader and the analysis. Why: the same design always gets the same sentence.
 - The CLI takes `--analyze` on the same command, and `--report` then writes the analysis JSON; `-o` with it is an error. Why: every choice flag then means the same in both modes, and an SVG flag that writes nothing would mislead.
 - The CLI takes `--fabric`, and shows it with the design. Why: the analysis uses it now, and the next build turns it into stabilizer advice in the report.
+
+## Advice
+
+- Every report warning has a code that never changes, a severity and at most one suggested setting (report version 2). Why: a program like the web app's "Try this" button can act on a code and a setting, but not on a sentence.
+- Three severities: problem (can't be made as asked), warning (differs from the art), info (nothing lost). Why: a caller needs to know what to raise with the person and what can wait; problem is for the checks before running.
+- A suggestion is one setting and one value, named as `analyze()` and the API name them (`width_mm`, `max_colors`). Why: one change at a time is easy to explain and try, and a caller applies it without translating.
+- `details_lost` is new: shapes the rules merged or left out, with the smallest width that keeps them. Why: they were only in the change list before, so the logo's ring vanishing on a sleeve looked like a clean design.
+- The width that keeps a detail comes from growing the dropped shape until it passes the same tests that dropped it. Why: it then agrees with what the rules really do; on the logo at 75 mm it gives 79.1 mm, and real runs keep the ring from 80 mm (79 mm still loses it).
+- The suggested width is 5% over that, rounded up to a whole mm, and never past the hoop or the placement. Why: at the new size the art is traced again; measured from 60 mm the ring needs 2% more than predicted, and a detail right at the limit is fragile anyway.
+- No width is suggested when even the widest size that fits isn't enough, and the message says so. Why: a suggestion that doesn't fit is worse than none.
+- `details_lost` is only given for flat art. Why: a photo has hundreds of slivers between its k-means colors (495 on the photo fixture), and none of them were drawn by anyone.
+- The placement and fabric go to `prepare()` and into the report, but change no stitches. Why: the report then keeps a suggested width inside the placement and gives the stabilizer, and it says what the design was made for.
+- Stabilizer advice is limited to the basics the guides agree on: cut-away for knits, cut-away plus a water-soluble topping for fleece and pile, tear-away for stable wovens (cut-away under a dense design). Why: OESD (https://support.oesd.com/article/30-machine-embroidery-stabilizer-basics), the University of Illinois guide (https://art.illinois.edu/tutorial-choosing-an-embroidery-stabilizer/) and Madeira's backing guide (https://www.madeirausa.com/_resources/common/userfiles/file/Backing/2021%20EZBT%20Guide.pdf) agree on these, and anything finer needs a test stitch-out.
+- The stabilizer is structured (backing, topping) as well as written out. Why: a program can show or filter by it, and people read the sentence.
+- The analysis gives the stabilizer too (analysis version 2). Why: a caller that asks for the fabric gets the advice before the design is made.

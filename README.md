@@ -88,17 +88,37 @@ stitchprep 0.0.1
   stitches    about 1,300 stitches (estimate), 38 trims, 1 color change
   cleanup     25 specks removed
   rules       3 removed, 0 merged into a neighbor (too small or too thin)
-  warnings    3:
-              near minimum size: 28 shapes under 2 mm may not show clearly. ...
-              satin candidates: 6 long narrow fills would look better as satin, ...
-              too many trims: 38 trims add about 364% to the sewing time ...
+  warnings    4:
+              details_lost (warning): 3 shapes are too small to stitch at 90 mm wide, so ...
+              near_minimum_size (info): 28 shapes under 2 mm may not show clearly. ...
+              satin_candidates (info): 6 long narrow fills would look better as satin, ...
+              too_many_trims (info): 38 trims add about 364% to the sewing time ...
 wrote out.svg
 wrote out.json
 ```
 
 `--report` writes the same report as JSON, with every removed or merged shape listed.
 Shape numbers like 1.7 (color 1, shape 7 in stitch order) match the path labels in the
-SVG, so you can find each one in Inkscape.
+SVG, so you can find each one in Inkscape. Add `--fabric knit`, `fleece` or `woven` and
+the report also says which stabilizer to use.
+
+Each warning has a code that never changes, a severity (`warning` when the design
+differs from the art, `info` when nothing was lost) and at most one suggested setting,
+so a program can offer the fix. The CLI prints the suggestion as a flag to try:
+
+| Code | Severity | When | Suggests |
+|---|---|---|---|
+| `too_many_colors` | warning | flat art had more colors than the limit, so the closest merged | `max_colors` that keeps them all |
+| `photo_reduced` | info | a photo or gradient was cut to the color limit | nothing |
+| `details_lost` | warning | shapes too small or too thin to stitch were merged or left out (flat art only) | the smallest `width_mm` that keeps them, if it fits the hoop and placement |
+| `near_minimum_size` | info | shapes under 2 mm are stitched but may not show clearly | nothing |
+| `satin_candidates` | info | long narrow fills would look better as satin, which comes later | nothing |
+| `too_many_trims` | info | trims add more than a quarter to the sewing time | nothing |
+
+On a sleeve (75 mm) the logo's white ring is under 1 mm wide and merges into its
+neighbor, so the report says: "2 shapes are too thin to stitch at 75 mm wide, so they
+were merged into the color next to them. At 84 mm wide they would be stitched. Try
+--width 84."
 
 To only look at the art first, add `--analyze`. It makes no design and no SVG, and takes
 about a second because it never runs Ink/Stitch. It says whether the art is flat or a
@@ -127,6 +147,13 @@ stitchprep 0.0.1
               full back   250 x 250 mm     narrowest line 0.5 mm, 19% of lines under 1 mm
   missing     1:
               fabric: No fabric was given. The fabric decides which stabilizer to use.
+```
+
+With `--fabric knit` that last part becomes:
+
+```
+  stabilizer  Use a cut-away backing. Knits stretch, and cut-away stays in after stitching to hold the design in shape.
+  missing     nothing
 ```
 
 Lines under 1 mm are too narrow for a fill, so they are sewn as one running stitch or

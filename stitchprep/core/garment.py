@@ -3,6 +3,9 @@
 Placement sizes come from industry guides; the sources are in docs/decisions.md. A
 placement gives the width to sew at for a piece of art, so sizes always come from this
 table and never from guesswork.
+
+A fabric gives stabilizer advice only. Stitch settings are the same on every fabric
+until fabric-aware digitizing exists, which needs real stitch-outs to get right.
 """
 
 from __future__ import annotations
@@ -16,12 +19,17 @@ from stitchprep.core.config import Config, ConfigError
 
 PlacementName = Literal["left_chest", "sleeve", "cap_front", "full_front", "full_back"]
 FabricName = Literal["knit", "fleece", "woven"]
+Backing = Literal["cut-away", "tear-away"]
+Topping = Literal["water-soluble"]
 
 # The narrowest a placement may shrink a design to.
 MIN_WIDTH_MM = 10.0
 
 # Heights are given to a tenth of a millimetre, the step machine files use.
 HEIGHT_DECIMALS = 1
+
+# Float noise is far below this many decimals of a millimetre.
+FLOAT_DECIMALS = 6
 
 
 class PlacementError(ConfigError):
@@ -39,10 +47,20 @@ class Placement:
 
 
 @dataclass(frozen=True)
+class Stabilizer:
+    """What goes under (and on top of) the fabric while it is stitched."""
+
+    backing: Backing
+    topping: Topping | None
+    advice: str  # the same advice in plain words
+
+
+@dataclass(frozen=True)
 class Fabric:
     key: FabricName
     label: str
     examples: str
+    stabilizer: Stabilizer
 
 
 @dataclass(frozen=True)
@@ -80,13 +98,34 @@ PLACEMENTS = MappingProxyType(
     }
 )
 
+# Stabilizer basics that the guides in docs/decisions.md agree on. Anything finer depends
+# on the exact fabric and needs a test stitch-out.
+CUT_AWAY = Stabilizer(
+    "cut-away",
+    None,
+    "Use a cut-away backing. Knits stretch, and cut-away stays in after stitching to hold "
+    "the design in shape.",
+)
+CUT_AWAY_AND_TOPPING = Stabilizer(
+    "cut-away",
+    "water-soluble",
+    "Use a cut-away backing, and a water-soluble topping on top so the stitches don't sink "
+    "into the pile. The topping washes away after.",
+)
+TEAR_AWAY = Stabilizer(
+    "tear-away",
+    None,
+    "A tear-away backing is enough on a stable woven. Use cut-away instead under a dense "
+    "design.",
+)
+
 FABRICS = MappingProxyType(
     {
         fabric.key: fabric
         for fabric in (
-            Fabric("knit", "knit", "tees, polos, jersey"),
-            Fabric("fleece", "fleece or pile", "fleece, terry, velvet"),
-            Fabric("woven", "woven", "twill, denim, canvas"),
+            Fabric("knit", "knit", "tees, polos, jersey", CUT_AWAY),
+            Fabric("fleece", "fleece or pile", "fleece, terry, velvet", CUT_AWAY_AND_TOPPING),
+            Fabric("woven", "woven", "twill, denim, canvas", TEAR_AWAY),
         )
     }
 )
@@ -150,6 +189,25 @@ def choose_size(
         placement=found,
         reason=reason,
     )
+
+
+def widest_width(
+    art_size: tuple[float, float],
+    hoop_mm: tuple[float, float],
+    placement: str | None = None,
+) -> float:
+    """The widest a design can be, in whole mm: inside the hoop, and inside the
+    placement's area when there is one. Only the art's proportions matter, so art_size
+    may be in pixels or mm."""
+    art_width, art_height = art_size
+    height_per_mm_wide = art_height / art_width
+    hoop_width, hoop_height = hoop_mm
+    limits = [hoop_width, hoop_height / height_per_mm_wide]
+    if placement is not None:
+        found = find_placement(placement)
+        limits += [found.max_width_mm, found.max_height_mm / height_per_mm_wide]
+    # Rounded first, so 74.99999999 from float division still counts as 75.
+    return float(math.floor(round(min(limits), FLOAT_DECIMALS)))
 
 
 def find_placement(name: str) -> Placement:

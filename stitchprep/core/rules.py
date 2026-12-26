@@ -16,6 +16,9 @@
    border with, so no fabric shows through. With no fill next to them, they are removed.
 4. Long fills up to satin_max_width_mm wide are flagged as satin candidates.
 
+scale_to_keep says how much bigger the design must be for a dropped shape to be
+stitched, by the same tests, so the report can suggest a width that keeps it.
+
 "Fabric" means the unstitched area inside the canvas. Outside the canvas is not
 fabric (a sliver cut off by the edge of a photo is not a line someone drew), and
 neither are gaps too small to see (under min_feature_mm in every direction)."""
@@ -29,6 +32,7 @@ from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 import shapely
+from shapely import affinity
 from shapely.geometry import MultiLineString, Polygon, box
 
 from stitchprep.core.centerline import centerline
@@ -74,6 +78,9 @@ MIN_SHARED_MM = 0.05
 # 0.5 mm inset stays near 0.002 mm.
 BUFFER_QUAD_SEGS = 8
 
+# scale_to_keep finds the scale to within this: 0.2 mm on a 100 mm design.
+KEEP_SCALE_TOLERANCE = 0.002
+
 
 class StitchType(StrEnum):
     FILL = "fill"
@@ -107,6 +114,8 @@ class Change:
     center_mm: tuple[float, float]  # (x, y) from the top left corner
     width_mm: float
     length_mm: float
+    area: Polygon  # the shape that was dropped, in mm
+    between_colors: bool  # mostly bordered by other colors, not by fabric
 
 
 class _Kind(Enum):
@@ -131,6 +140,7 @@ class _Plan:
     kind: _Kind
     fill: Polygon | None  # area to fill (a fill shape minus its running lines)
     lines: tuple[_Piece, ...]  # parts stitched as running stitches
+    between_colors: bool = False  # for a thin shape: mostly bordered by other colors
 
 
 class _Neighbors:
@@ -194,6 +204,39 @@ def apply_rules(
     return stitch_layers, _changes(layers, owners, pieces, plans, targets)
 
 
+def scale_to_keep(change: Change, config: Config, max_scale: float) -> float | None:
+    """How many times bigger the design must be for this dropped shape to be stitched,
+    or None if even max_scale is not enough.
+
+    The shape is grown as it is. At a new size the art is traced again, a little
+    differently, so a caller suggesting a size should leave some margin.
+    """
+    if max_scale <= 1 or not _kept_at(change, max_scale, config):
+        return None
+    low, high = 1.0, max_scale
+    while high - low > KEEP_SCALE_TOLERANCE:
+        middle = (low + high) / 2
+        if _kept_at(change, middle, config):
+            high = middle
+        else:
+            low = middle
+    return high
+
+
+def _kept_at(change: Change, scale: float, config: Config) -> bool:
+    """Whether the dropped shape, grown `scale` times, passes the tests that dropped it.
+
+    Its width and length grow with it, which saves measuring them again: only the
+    fill test needs the grown outline.
+    """
+    grown = affinity.scale(change.area, scale, scale, origin=(0, 0))
+    piece = _Piece(grown, change.width_mm * scale, change.length_mm * scale)
+    cores = _cores(piece, config)
+    if cores and sum(core.area for core in cores) >= CORE_MIN_SHARE * grown.area:
+        return True
+    return _classify_thin(piece, change.between_colors, config) in (_Kind.FILL, _Kind.RUNNING)
+
+
 def measure_width(shape: Polygon) -> float:
     """Widest point: diameter of the largest circle that fits inside."""
     return 2 * shapely.maximum_inscribed_circle(shape, WIDTH_TOLERANCE_MM).length
@@ -229,10 +272,12 @@ def _plan(piece: _Piece, neighbors: _Neighbors, config: Config) -> _Plan:
         return _Plan(_Kind.FILL, fill, lines)
 
     thin = _Piece(piece.polygon, _thin_width(piece, cores), piece.length)
-    kind = _classify_thin(thin, neighbors.away_from_fabric(piece.polygon), config)
+    between_colors = neighbors.away_from_fabric(piece.polygon) >= WEDGED_SHARE
+    kind = _classify_thin(thin, between_colors, config)
     if kind is _Kind.RUNNING:
         return _Plan(kind, None, (thin,))
-    return _Plan(kind, piece.polygon if kind is _Kind.FILL else None, ())
+    fill = piece.polygon if kind is _Kind.FILL else None
+    return _Plan(kind, fill, (), between_colors)
 
 
 def _cores(piece: _Piece, config: Config) -> list[Polygon]:
@@ -266,17 +311,18 @@ def _hairlines(piece: _Piece, neighbors: _Neighbors, config: Config) -> list[_Pi
         if part.area < NOISE_AREA_MM2 or measure_length(part) < config.min_feature_mm:
             continue  # corner tip or rounding leftover: it stays in the fill
         thin = _measure(part)
-        if _classify_thin(thin, neighbors.away_from_fabric(part), config) is _Kind.RUNNING:
+        between_colors = neighbors.away_from_fabric(part) >= WEDGED_SHARE
+        if _classify_thin(thin, between_colors, config) is _Kind.RUNNING:
             lines.append(thin)
     return lines
 
 
-def _classify_thin(piece: _Piece, share: float, config: Config) -> _Kind:
+def _classify_thin(piece: _Piece, between_colors: bool, config: Config) -> _Kind:
     if piece.length < config.min_feature_mm:
         return _Kind.TOO_SMALL
     if piece.width >= config.running_max_width_mm:
         return _Kind.FILL
-    if share >= WEDGED_SHARE:
+    if between_colors:
         return _Kind.TOO_THIN
     return _Kind.RUNNING
 
@@ -380,6 +426,8 @@ def _changes(
                 center_mm=(round(center.x, 2), round(center.y, 2)),
                 width_mm=round(piece.width, 2),
                 length_mm=round(piece.length, 2),
+                area=piece.polygon,
+                between_colors=plan.between_colors,
             )
         )
     return tuple(changes)

@@ -191,11 +191,27 @@ def test_an_unknown_placement_is_refused(capsys):
 # Fabric and --analyze
 
 
-def test_the_fabric_is_shown_with_the_design(capsys, tmp_path):
-    code = main([str(LOGO), "--fabric", "fleece", "-o", str(tmp_path / "out.svg")])
+def test_the_fabric_is_shown_with_the_design_and_its_stabilizer(capsys, tmp_path):
+    out = tmp_path / "out.json"
+    svg = tmp_path / "out.svg"
+    code = main([str(LOGO), "--fabric", "fleece", "-o", str(svg), "--report", str(out)])
 
+    printed = capsys.readouterr().out
     assert code == 0
-    assert "fabric      fleece or pile (fleece, terry, velvet)" in capsys.readouterr().out
+    assert "fabric      fleece or pile (fleece, terry, velvet)" in printed
+    assert "stabilizer  Use a cut-away backing, and a water-soluble topping" in printed
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert (report["fabric"], report["stabilizer"]["topping"]) == ("fleece", "water-soluble")
+
+
+def test_a_lost_detail_comes_with_the_width_to_try(capsys, tmp_path):
+    # On a sleeve the logo's white ring is under 1 mm wide and merges away.
+    code = main([str(LOGO), "--placement", "sleeve", "-o", str(tmp_path / "out.svg")])
+
+    printed = capsys.readouterr().out
+    assert code == 0
+    assert "details_lost (warning):" in printed
+    assert "Try --width 84." in printed
 
 
 def test_an_unknown_fabric_is_refused(capsys):
@@ -235,7 +251,7 @@ def test_analyze_with_report_writes_the_analysis_json(capsys, tmp_path):
 
     data = json.loads(out.read_text(encoding="utf-8"))
     assert code == 0
-    assert data["analysis_version"] == 1
+    assert data["analysis_version"] == 2
     assert len(data["placements"]) == 5
     assert f"wrote {out}" in capsys.readouterr().out
 

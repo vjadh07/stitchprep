@@ -25,6 +25,7 @@ from stitchprep.core.config import Config, ConfigError, hoop_problem
 from stitchprep.core.garment import (
     PLACEMENTS,
     PlacementError,
+    Stabilizer,
     choose_size,
     find_fabric,
     find_placement,
@@ -34,7 +35,8 @@ from stitchprep.core.io_raster import load_working_copy
 from stitchprep.core.linewidth import Middle, middles, narrowest_line, thin_share
 from stitchprep.core.threads import ThreadChart, load_chart, nearest_thread
 
-ANALYSIS_VERSION = 1
+# Version 2 added the stabilizer.
+ANALYSIS_VERSION = 2
 
 # The working copy has at most this many pixels: about a second on the fixtures, and a
 # pixel is still 0.25 mm on a 250 mm full back.
@@ -104,6 +106,7 @@ class Analysis:
     size: SizeCheck  # at the size the choices give
     placements: tuple[SizeCheck, ...]  # at every placement's size, in PLACEMENTS order
     missing: tuple[MissingInput, ...]
+    stabilizer: Stabilizer | None  # what to stitch the fabric with, when it is known
 
 
 @dataclass(frozen=True)
@@ -155,6 +158,7 @@ def analyze(
         size=_chosen_size(art, placement, width_mm, hoop_mm),
         placements=tuple(_placement_check(art, key) for key in PLACEMENTS),
         missing=_missing(placement, width_mm, fabric),
+        stabilizer=find_fabric(fabric).stabilizer if fabric is not None else None,
     )
 
 
@@ -175,6 +179,8 @@ def summary(analysis: Analysis) -> list[str]:
         "  placements",
         *(_placement_line(check) for check in analysis.placements),
     ]
+    if analysis.stabilizer:
+        lines.append(f"  stabilizer  {analysis.stabilizer.advice}")
     if not analysis.missing:
         return [*lines, "  missing     nothing"]
     return [

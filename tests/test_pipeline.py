@@ -277,17 +277,50 @@ def test_logo_capped_to_fewer_colors_keeps_colors_from_the_logo(results):
 
 
 @pytest.mark.parametrize(
-    "name, kinds",
+    "name, codes",
     [
-        ("logo.png", {"satin candidates"}),
-        ("lineart.png", {"satin candidates", "too many trims"}),
-        ("text.png", {"near minimum size", "satin candidates", "too many trims"}),
-        ("gradient.png", {"too many colors"}),
-        ("photo.jpg", {"too many colors", "satin candidates"}),
+        ("logo.png", {"satin_candidates"}),
+        ("lineart.png", {"satin_candidates", "too_many_trims"}),
+        ("text.png", {"details_lost", "near_minimum_size", "satin_candidates", "too_many_trims"}),
+        ("gradient.png", {"photo_reduced"}),
+        ("photo.jpg", {"photo_reduced", "satin_candidates"}),
     ],
 )
-def test_report_warnings(results, name, kinds):
-    assert {warning.kind for warning in results[name].report.warnings} == kinds
+def test_report_warnings(results, name, codes):
+    assert {warning.code for warning in results[name].report.warnings} == codes
+
+
+def _lost(result):
+    return next((w for w in result.report.warnings if w.code == "details_lost"), None)
+
+
+@pytest.mark.parametrize("width", [60, 75])
+def test_the_width_suggested_for_lost_details_keeps_them(width):
+    # The logo's white ring is under 1 mm wide below 80 mm, so it merges into its neighbor.
+    small = prepare(FIXTURES / "logo.png", Config(target_width_mm=width), placement="sleeve")
+    lost = _lost(small)
+    assert lost is not None and lost.suggestion.setting == "width_mm"
+
+    wider = Config(target_width_mm=lost.suggestion.value)
+    kept = prepare(FIXTURES / "logo.png", wider, placement="sleeve")
+
+    assert kept.changes == ()
+    assert _lost(kept) is None
+
+
+def test_prepare_records_the_placement_and_fabric():
+    result = prepare(FIXTURES / "logo.png", placement="left_chest", fabric="woven")
+
+    assert (result.report.placement, result.report.fabric) == ("left_chest", "woven")
+    assert result.report.stabilizer.backing == "tear-away"
+
+
+@pytest.mark.parametrize("choice", [{"placement": "pocket"}, {"fabric": "silk"}])
+def test_prepare_refuses_an_unknown_placement_or_fabric(choice):
+    from stitchprep.core.config import ConfigError
+
+    with pytest.raises(ConfigError):
+        prepare(b"not read: the name is checked first", **choice)
 
 
 def test_report_names_a_thread_for_every_color(results):
