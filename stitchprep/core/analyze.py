@@ -22,19 +22,17 @@ from pathlib import Path
 import numpy as np
 
 from stitchprep.core.advice import (
-    DOES_NOT_FIT,
     LOW_RESOLUTION,
     THIN_LINES,
     TOO_TALL_FOR_PLACEMENT,
     Advice,
-    Suggestion,
     colors_before_run,
+    fit_advice,
     summary_line,
 )
 from stitchprep.core.colors import FIND_COLORS, Quantized, quantize, to_hex
 from stitchprep.core.config import Config, ConfigError, hoop_problem
 from stitchprep.core.garment import (
-    MIN_WIDTH_MM,
     PLACEMENTS,
     PlacementError,
     Stabilizer,
@@ -42,7 +40,6 @@ from stitchprep.core.garment import (
     find_fabric,
     find_placement,
     size_for_placement,
-    widest_width,
 )
 from stitchprep.core.io_raster import load_working_copy
 from stitchprep.core.linewidth import Middle, middles, narrowest_line, thin_share
@@ -343,15 +340,9 @@ def _advice(
 
 
 def _fit_advice(art: _Art, size: SizeCheck) -> Advice | None:
-    if size.fits or size.problem is None:
-        return None
-    if size.width_mm is None:
-        return Advice(TOO_TALL_FOR_PLACEMENT, "problem", size.problem)
-    widest = widest_width(art.art_px, size.hoop_mm, size.placement)
-    if widest < MIN_WIDTH_MM:
-        return Advice(DOES_NOT_FIT, "problem", size.problem)
-    message = f"{size.problem} At {widest:g} mm wide it fits."
-    return Advice(DOES_NOT_FIT, "problem", message, suggestion=Suggestion("width_mm", widest))
+    if size.width_mm is None:  # no width works for the placement
+        return Advice(TOO_TALL_FOR_PLACEMENT, "problem", size.problem or "")
+    return fit_advice(art.art_px, size.width_mm, size.hoop_mm, size.placement)
 
 
 def _resolution_advice(art: _Art, size: SizeCheck) -> Advice | None:

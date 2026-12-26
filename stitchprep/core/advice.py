@@ -41,9 +41,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from stitchprep.core.config import Config
+from stitchprep.core.config import Config, hoop_problem
 from stitchprep.core.estimate import StitchEstimate
-from stitchprep.core.garment import PLACEMENTS, widest_width
+from stitchprep.core.garment import MIN_WIDTH_MM, PLACEMENTS, widest_width
 from stitchprep.core.rules import Change, Shape, StitchLayer, scale_to_keep
 
 Severity = Literal["problem", "warning", "info"]
@@ -220,6 +220,29 @@ def _trims(estimate: StitchEstimate) -> Advice | None:
         f"takes about as long as {TRIM_COST_STITCHES} stitches)."
     )
     return Advice(TOO_MANY_TRIMS, "info", message)
+
+
+def fit_advice(
+    art_size: tuple[float, float],
+    width_mm: float,
+    hoop_mm: tuple[float, float],
+    placement: str | None = None,
+) -> Advice | None:
+    """does_not_fit when the design at this width is bigger than the hoop, else None.
+
+    The analysis and the API both use this, so a caller hears the same words before a
+    run and when a run is refused. art_size may be in pixels or mm: only its
+    proportions matter.
+    """
+    art_width, art_height = art_size
+    problem = hoop_problem(width_mm, width_mm * art_height / art_width, hoop_mm)
+    if problem is None:
+        return None
+    widest = widest_width(art_size, hoop_mm, placement)
+    if widest < MIN_WIDTH_MM:
+        return Advice(DOES_NOT_FIT, "problem", problem)
+    message = f"{problem} At {widest:g} mm wide it fits."
+    return Advice(DOES_NOT_FIT, "problem", message, suggestion=Suggestion("width_mm", widest))
 
 
 def colors_before_run(

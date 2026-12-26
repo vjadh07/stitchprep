@@ -17,9 +17,10 @@ from stitchprep.core.advice import (
     TRIM_COST_STITCHES,
     DesignFacts,
     Suggestion,
+    fit_advice,
     report_advice,
 )
-from stitchprep.core.config import Config
+from stitchprep.core.config import Config, hoop_problem
 from stitchprep.core.estimate import StitchEstimate
 from stitchprep.core.params import FillParams, RunningParams
 from stitchprep.core.rules import Change, Shape, StitchLayer, StitchType
@@ -204,6 +205,42 @@ def test_a_photo_gets_no_lost_details_advice():
     advice = advise(changes=(sliver(0.8),), colors_found=12, is_flat_art=False)
 
     assert find(advice, DETAILS_LOST) is None
+
+
+# Fit, before a run
+
+
+def test_a_design_that_fits_needs_no_fit_advice():
+    assert fit_advice((800, 800), 90.0, (100.0, 100.0)) is None
+
+
+def test_a_design_too_wide_for_the_hoop_suggests_the_widest_that_fits():
+    advice = fit_advice((800, 400), 120.0, (100.0, 100.0))
+
+    assert advice.code == DOES_NOT_FIT
+    assert advice.severity == "problem"
+    assert advice.message == f"{hoop_problem(120, 60, (100, 100))} At 100 mm wide it fits."
+    assert advice.suggestion == Suggestion("width_mm", 100)
+
+
+def test_a_design_too_tall_for_the_hoop_suggests_a_width_where_its_height_fits():
+    advice = fit_advice((400, 800), 90.0, (100.0, 100.0))
+
+    assert advice.suggestion == Suggestion("width_mm", 50)
+
+
+def test_the_placement_limits_the_width_that_fits():
+    advice = fit_advice((800, 800), 120.0, (100.0, 100.0), placement="sleeve")
+
+    assert advice.suggestion == Suggestion("width_mm", 95)
+
+
+def test_when_no_width_fits_there_is_no_suggestion():
+    advice = fit_advice((100, 5000), 20.0, (100.0, 100.0))
+
+    assert advice.code == DOES_NOT_FIT
+    assert advice.suggestion is None
+    assert advice.message == hoop_problem(20, 1000, (100, 100))
 
 
 def test_every_code_is_snake_case_and_appears_once():

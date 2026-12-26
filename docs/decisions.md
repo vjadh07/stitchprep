@@ -265,3 +265,4 @@ Report
 - `does_not_fit` suggests the widest width that fits the hoop and the placement. Why: it is the one change that makes the design fit, and `widest_width()` already gives it for lost details.
 - Art under 4 pixels per mm at its size gets `low_resolution`, with no setting suggested. Why: measured on the fixtures made smaller, small text lost 24 shapes at 2 px per mm and was fine from 3 up, so 4 leaves a margin; the fix is a bigger file, and shrinking the design changes what the person asked for.
 - `thin_lines` is info with no suggestion. Why: thin lines are often meant (line art is all running stitch), and only the run can say which ones merge, so the report's `details_lost` gives the width then.
+- `fit_advice()` is public, and the API refuses a design that doesn't fit with its message. Why: a caller hears the same words before a run and when a run is refused.
