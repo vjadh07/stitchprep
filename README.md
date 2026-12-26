@@ -198,6 +198,11 @@ pytest
 The test images are in `tests/fixtures`. To rebuild them, run
 `python tests/fixtures/make_fixtures.py`.
 
+The JSON shapes of the report and the analysis are saved in `tests/contract/`, one file
+per `report_version` and `analysis_version`, and `tests/test_contract.py` fails if a run
+gives a key or type that isn't saved, or drops one that is. To change a shape on purpose,
+raise the version, then run `STITCHPREP_WRITE_CONTRACT=1 pytest tests/test_contract.py`.
+
 ## Docs
 
 - `docs/decisions.md`: every design decision and why

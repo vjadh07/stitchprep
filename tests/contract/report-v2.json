@@ -1,0 +1,123 @@
+{
+  "object": {
+    "background": {
+      "any of": [
+        "null",
+        "string"
+      ]
+    },
+    "changes": {
+      "list of": {
+        "object": {
+          "action": "string",
+          "area_mm2": "number",
+          "center_mm": {
+            "list of": "number"
+          },
+          "color": "string",
+          "merged_into": {
+            "any of": [
+              "null",
+              "string"
+            ]
+          },
+          "reason": "string"
+        }
+      }
+    },
+    "color_changes": "integer",
+    "colors": {
+      "list of": {
+        "object": {
+          "color": "string",
+          "delta_e": "number",
+          "estimated_stitches": "integer",
+          "fills": "integer",
+          "number": "integer",
+          "running": "integer",
+          "thread": "string",
+          "thread_color": "string"
+        }
+      }
+    },
+    "estimated_stitches": "integer",
+    "fabric": {
+      "any of": [
+        "null",
+        "string"
+      ]
+    },
+    "fills": "integer",
+    "height_mm": "number",
+    "hoop_mm": {
+      "list of": "number"
+    },
+    "max_colors": "integer",
+    "placement": {
+      "any of": [
+        "null",
+        "string"
+      ]
+    },
+    "report_version": "integer",
+    "running": "integer",
+    "satin_candidates": "integer",
+    "specks": {
+      "list of": {
+        "object": {
+          "area_mm2": "number",
+          "color": {
+            "any of": [
+              "null",
+              "string"
+            ]
+          },
+          "count": "integer"
+        }
+      }
+    },
+    "stabilizer": {
+      "any of": [
+        "null",
+        {
+          "object": {
+            "advice": "string",
+            "backing": "string",
+            "topping": "null"
+          }
+        }
+      ]
+    },
+    "thread_chart": "string",
+    "trims": "integer",
+    "warnings": {
+      "list of": {
+        "object": {
+          "code": "string",
+          "message": "string",
+          "severity": "string",
+          "shapes": {
+            "list of": "string"
+          },
+          "suggestion": {
+            "any of": [
+              "null",
+              {
+                "object": {
+                  "setting": "string",
+                  "value": {
+                    "any of": [
+                      "integer",
+                      "number"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "width_mm": "number"
+  }
+}

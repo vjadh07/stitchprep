@@ -1,0 +1,150 @@
+{
+  "object": {
+    "advice": {
+      "list of": {
+        "object": {
+          "code": "string",
+          "message": "string",
+          "severity": "string",
+          "shapes": {
+            "list of": "no items seen"
+          },
+          "suggestion": {
+            "any of": [
+              "null",
+              {
+                "object": {
+                  "setting": "string",
+                  "value": {
+                    "any of": [
+                      "integer",
+                      "number"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "analysis_version": "integer",
+    "art_px": {
+      "list of": "integer"
+    },
+    "background": {
+      "any of": [
+        "null",
+        "string"
+      ]
+    },
+    "colors": {
+      "list of": {
+        "object": {
+          "color": "string",
+          "share": "number",
+          "thread": "string"
+        }
+      }
+    },
+    "colors_found": "integer",
+    "flat_art": "boolean",
+    "max_colors": "integer",
+    "missing": {
+      "list of": {
+        "object": {
+          "message": "string",
+          "name": "string"
+        }
+      }
+    },
+    "placements": {
+      "list of": {
+        "object": {
+          "art_px_per_mm": "number",
+          "fits": "boolean",
+          "height_mm": "number",
+          "hoop_mm": {
+            "list of": "number"
+          },
+          "narrowest_line_mm": {
+            "any of": [
+              "null",
+              "number"
+            ]
+          },
+          "placement": "string",
+          "problem": "null",
+          "reason": "string",
+          "thin_line_share": {
+            "any of": [
+              "null",
+              "number"
+            ]
+          },
+          "width_mm": "number"
+        }
+      }
+    },
+    "size": {
+      "object": {
+        "art_px_per_mm": "number",
+        "fits": "boolean",
+        "height_mm": "number",
+        "hoop_mm": {
+          "list of": "number"
+        },
+        "narrowest_line_mm": {
+          "any of": [
+            "null",
+            "number"
+          ]
+        },
+        "placement": {
+          "any of": [
+            "null",
+            "string"
+          ]
+        },
+        "problem": {
+          "any of": [
+            "null",
+            "string"
+          ]
+        },
+        "reason": {
+          "any of": [
+            "null",
+            "string"
+          ]
+        },
+        "thin_line_share": {
+          "any of": [
+            "null",
+            "number"
+          ]
+        },
+        "width_mm": {
+          "any of": [
+            "integer",
+            "number"
+          ]
+        }
+      }
+    },
+    "stabilizer": {
+      "any of": [
+        "null",
+        {
+          "object": {
+            "advice": "string",
+            "backing": "string",
+            "topping": "string"
+          }
+        }
+      ]
+    },
+    "thread_chart": "string",
+    "transparent": "boolean"
+  }
+}
