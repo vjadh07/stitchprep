@@ -4,6 +4,11 @@ Steps: find a plain background, run k-means in LAB (where distance matches how
 different colors look), merge near-duplicates, drop "fringe" colors that only exist
 on blended edges, remove the background, and cap the count at max_colors.
 
+Thin lines made bigger from small art have no flat inside, and k-means can split one
+into a core and its edge. Each half alone looks like a blend, so before the fringe test
+two halves are joined when they are each other's nearest color, solid together, and not
+a mix of two solid colors (which is what a real blend is).
+
 k-means first looks for up to FIND_COLORS colors. If the artwork is flat (almost
 every pixel is one of a few colors, like a logo), those are its real colors, and the
 cap merges the closest pairs by giving the smaller color the bigger one's thread.
@@ -15,6 +20,7 @@ from __future__ import annotations
 
 import warnings
 from dataclasses import dataclass
+from itertools import combinations
 
 import numpy as np
 from scipy.cluster.vq import kmeans2
@@ -36,6 +42,9 @@ BG_MATCH_DELTA_E = 10.0
 
 # A color whose pixels are almost all on an edge (under 10% interior) is a blend, not a thread.
 FRINGE_INTERIOR_SHARE = 0.1
+
+# Blends between two solid colors are tried at these mixes, made in sRGB like a resize does.
+MIXES = np.linspace(0.0, 1.0, 21)
 
 # k-means looks for at least this many colors before the max_colors cap, so the cap
 # picks from colors that are really in the artwork.
@@ -99,7 +108,7 @@ def _reduce(
     centers = _kmeans(lab[opaque], k)
     labels = _assign(lab, opaque, centers)
     centers, labels = _merge_similar(centers, labels, config.color_merge_delta_e)
-    centers, labels = _drop_fringe(centers, labels, lab)
+    centers, labels = _drop_fringe(centers, labels, lab, config.color_merge_delta_e)
     return _remove_background(centers, labels, background)
 
 
@@ -174,13 +183,17 @@ def _closest_pair(centers: np.ndarray) -> tuple[int, int, float]:
     return int(min(i, j)), int(max(i, j)), float(distance[i, j])
 
 
+def _joined_color(centers: np.ndarray, counts: np.ndarray, i: int, j: int) -> np.ndarray:
+    """The two colors averaged by how many pixels each has."""
+    weight = max(counts[i] + counts[j], 1)
+    return (centers[i] * counts[i] + centers[j] * counts[j]) / weight
+
+
 def _merge_pair(
     centers: np.ndarray, labels: np.ndarray, i: int, j: int
 ) -> tuple[np.ndarray, np.ndarray]:
-    counts = _counts(labels, len(centers))
-    weight = max(counts[i] + counts[j], 1)
     merged = centers.copy()
-    merged[i] = (centers[i] * counts[i] + centers[j] * counts[j]) / weight
+    merged[i] = _joined_color(centers, _counts(labels, len(centers)), i, j)
     relabeled = np.where(labels == j, i, labels)
     return _compact(merged, relabeled, [c for c in range(len(centers)) if c != j])
 
@@ -196,22 +209,70 @@ def _merge_similar(
     return centers, labels
 
 
+def _solid_share(mask: np.ndarray) -> float:
+    """The share of the mask's pixels whose 8 neighbors are in the mask too."""
+    count = mask.sum()
+    if not count:
+        return 0.0
+    interior = binary_erosion(mask, structure=np.ones((3, 3)), border_value=1)
+    return float(interior.sum() / count)
+
+
 def _interior_share(labels: np.ndarray, n: int) -> np.ndarray:
     """For each cluster, the share of its pixels whose 8 neighbors are the same cluster."""
-    shares = np.zeros(n)
-    for i in range(n):
-        mask = labels == i
-        count = mask.sum()
-        if count:
-            interior = binary_erosion(mask, structure=np.ones((3, 3)), border_value=1)
-            shares[i] = interior.sum() / count
-    return shares
+    return np.array([_solid_share(labels == i) for i in range(n)])
+
+
+def _is_blend(color: np.ndarray, solid: np.ndarray, same_delta_e: float) -> bool:
+    """True if the color is what two solid colors give where their edges blend."""
+    rgb = lab2rgb(solid.reshape(-1, 1, 3)).reshape(-1, 3)
+    for a, b in combinations(range(len(rgb)), 2):
+        mixes = rgb[a] * (1 - MIXES[:, None]) + rgb[b] * MIXES[:, None]
+        mixes_lab = rgb2lab(mixes.reshape(-1, 1, 3)).reshape(-1, 3)
+        if np.linalg.norm(mixes_lab - color, axis=1).min() < same_delta_e:
+            return True
+    return False
+
+
+def _split_pair(
+    centers: np.ndarray, labels: np.ndarray, shares: np.ndarray, same_delta_e: float
+) -> tuple[int, int] | None:
+    """Two edge-only colors that are each other's nearest, solid together, and not a
+    blend of two solid colors: one thin color that k-means split into a core and its edge."""
+    distance = np.linalg.norm(centers[:, None] - centers[None, :], axis=-1)
+    np.fill_diagonal(distance, np.inf)
+    nearest = np.argmin(distance, axis=1)
+    edge_only = shares < FRINGE_INTERIOR_SHARE
+    solid = centers[~edge_only]
+    counts = _counts(labels, len(centers))
+    for i in np.argsort(-counts, kind="stable"):
+        i, j = int(i), int(nearest[i])
+        if not (edge_only[i] and edge_only[j] and nearest[j] == i):
+            continue
+        if _solid_share((labels == i) | (labels == j)) < FRINGE_INTERIOR_SHARE:
+            continue
+        if not _is_blend(_joined_color(centers, counts, i, j), solid, same_delta_e):
+            return min(i, j), max(i, j)
+    return None
+
+
+def _join_split_colors(
+    centers: np.ndarray, labels: np.ndarray, same_delta_e: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Join colors k-means split in two before the fringe test, which would drop both
+    halves. Returns the colors, the label image and each color's interior share."""
+    while True:
+        shares = _interior_share(labels, len(centers))
+        pair = _split_pair(centers, labels, shares, same_delta_e)
+        if pair is None:
+            return centers, labels, shares
+        centers, labels = _merge_pair(centers, labels, *pair)
 
 
 def _drop_fringe(
-    centers: np.ndarray, labels: np.ndarray, lab: np.ndarray
+    centers: np.ndarray, labels: np.ndarray, lab: np.ndarray, same_delta_e: float
 ) -> tuple[np.ndarray, np.ndarray]:
-    shares = _interior_share(labels, len(centers))
+    centers, labels, shares = _join_split_colors(centers, labels, same_delta_e)
     keep = [i for i in range(len(centers)) if shares[i] >= FRINGE_INTERIOR_SHARE]
     if not keep:
         keep = [int(np.argmax(shares * _counts(labels, len(centers))))]
