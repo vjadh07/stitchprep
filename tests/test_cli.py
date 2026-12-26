@@ -251,8 +251,9 @@ def test_analyze_with_report_writes_the_analysis_json(capsys, tmp_path):
 
     data = json.loads(out.read_text(encoding="utf-8"))
     assert code == 0
-    assert data["analysis_version"] == 2
+    assert data["analysis_version"] == 3
     assert len(data["placements"]) == 5
+    assert data["advice"] == []
     assert f"wrote {out}" in capsys.readouterr().out
 
 
@@ -263,6 +264,8 @@ def test_analyze_reports_a_design_that_does_not_fit_without_failing(capsys):
     assert code == 0
     assert "does not fit" in printed
     assert "wider than the 100 mm hoop" in printed
+    assert "does_not_fit (problem):" in printed
+    assert "Try --width 100." in printed
 
 
 def test_analyze_cannot_write_an_svg(capsys, tmp_path):

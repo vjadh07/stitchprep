@@ -16,7 +16,7 @@ import json
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 
-from stitchprep.core.advice import Advice, DesignFacts, report_advice
+from stitchprep.core.advice import Advice, DesignFacts, report_advice, summary_line
 from stitchprep.core.cleanup import Removal
 from stitchprep.core.colors import RGB, to_hex
 from stitchprep.core.config import Config
@@ -26,12 +26,6 @@ from stitchprep.core.rules import Change, StitchLayer, StitchType
 from stitchprep.core.threads import ThreadChart, nearest_thread
 
 REPORT_VERSION = 2
-
-# The summary lists at most this many shape numbers per warning.
-SHOWN_SHAPES = 10
-
-# How the summary tells someone at the command line to try a suggestion.
-SUGGESTION_FLAGS = {"width_mm": "--width", "max_colors": "--colors"}
 
 
 @dataclass(frozen=True)
@@ -164,7 +158,7 @@ def summary(report: Report) -> list[str]:
     if not report.warnings:
         return [*lines, "  warnings    none"]
     lines.append(f"  warnings    {len(report.warnings)}:")
-    lines.extend(_warning_summary(warning) for warning in report.warnings)
+    lines.extend(f"              {summary_line(warning)}" for warning in report.warnings)
     return lines
 
 
@@ -233,18 +227,6 @@ def _fabric_summary(report: Report) -> list[str]:
         f"  fabric      {fabric.label} ({fabric.examples})",
         f"  stabilizer  {report.stabilizer.advice}",
     ]
-
-
-def _warning_summary(warning: Advice) -> str:
-    text = f"              {warning.code} ({warning.severity}): {warning.message}"
-    if warning.shapes:
-        shown = ", ".join(warning.shapes[:SHOWN_SHAPES])
-        more = len(warning.shapes) - SHOWN_SHAPES
-        text += f" Shapes {shown}" + (f" and {more} more." if more > 0 else ".")
-    if warning.suggestion:
-        flag = SUGGESTION_FLAGS[warning.suggestion.setting]
-        text += f" Try {flag} {warning.suggestion.value:g}."
-    return text
 
 
 def _about(count: int) -> str:

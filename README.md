@@ -123,7 +123,8 @@ were merged into the color next to them. At 84 mm wide they would be stitched. T
 To only look at the art first, add `--analyze`. It makes no design and no SVG, and takes
 about a second because it never runs Ink/Stitch. It says whether the art is flat or a
 photo, which colors and background it has, how narrow its lines get at every placement's
-size, and which choices are still missing: a placement (or a width), and the fabric
+size, what to know before the run (advice, in the same form as the report's warnings),
+and which choices are still missing: a placement (or a width), and the fabric
 (`--fabric knit`, `fleece` or `woven`). With `--report` it writes this as JSON.
 
 ```
@@ -145,20 +146,34 @@ stitchprep 0.0.1
               cap front   57 x 57 mm       narrowest line 0.1 mm, 98% of lines under 1 mm
               full front  152 x 152 mm     narrowest line 0.3 mm, 38% of lines under 1 mm
               full back   250 x 250 mm     narrowest line 0.5 mm, 19% of lines under 1 mm
+  advice      1:
+              thin_lines (info): 66% of the lines are under 1 mm wide at 90 mm wide, too narrow to fill. Lines that thin are sewn as a single running stitch, or merged into the color next to them when they sit between two colors. The report says which.
   missing     1:
               fabric: No fabric was given. The fabric decides which stabilizer to use.
 ```
 
-With `--fabric knit` that last part becomes:
+With `--fabric knit` the stabilizer shows up and nothing is missing:
 
 ```
   stabilizer  Use a cut-away backing. Knits stretch, and cut-away stays in after stitching to hold the design in shape.
+  advice      1:
+              ...
   missing     nothing
 ```
 
-Lines under 1 mm are too narrow for a fill, so they are sewn as one running stitch or
-merged into a neighbor. The analysis is a quick look; the report from the real run is
-still the final word on what gets stitched.
+The advice before a run:
+
+| Code | Severity | When | Suggests |
+|---|---|---|---|
+| `does_not_fit` | problem | the design is bigger than the hoop | the widest `width_mm` that fits the hoop and placement |
+| `too_tall_for_placement` | problem | the art is too tall for the placement at any width | nothing |
+| `low_resolution` | warning | the art has under 4 pixels per mm at its size | nothing (a bigger copy of the art fixes it) |
+| `too_many_colors` | warning | flat art has more colors than the limit | `max_colors` that keeps them all |
+| `photo_reduced` | info | a photo or gradient will be cut to the color limit | nothing |
+| `thin_lines` | info | some lines are under 1 mm, too narrow to fill | nothing (the report says what happened to them) |
+
+A `problem` means the design can't be made as asked. The analysis is a quick look; the
+report from the real run is still the final word on what gets stitched.
 
 Thread names come from a thread chart. The default is the 64 colors PES files use, with
 Brother's names. To match against another brand, pass any GIMP palette (`.gpl`) file,

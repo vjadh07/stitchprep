@@ -21,6 +21,15 @@ Advice in the report (report_advice):
 - satin_candidates (info): long narrow fills that will look better as satin, later.
 - too_many_trims (info): trims add more than TRIM_TIME_SHARE to the sewing time.
 
+Advice before a run (the analysis, analyze.py), about the art at the size chosen:
+- does_not_fit (problem): the design is bigger than the hoop. Suggests the widest width
+  that fits the hoop and the placement, if any width does.
+- too_tall_for_placement (problem): the art is too tall for the placement at any width.
+- low_resolution (warning): the art has too few pixels for its size.
+- too_many_colors (warning) and photo_reduced (info): as in the report, said before.
+- thin_lines (info): some lines are too narrow to fill, so they become running
+  stitches or merge. Only the report can say which.
+
 Shapes are named by number, like "2.14": thread color 2, shape 14 in stitch order, the
 same as in the SVG's labels.
 """
@@ -46,6 +55,10 @@ DETAILS_LOST = "details_lost"
 NEAR_MINIMUM_SIZE = "near_minimum_size"
 SATIN_CANDIDATES = "satin_candidates"
 TOO_MANY_TRIMS = "too_many_trims"
+DOES_NOT_FIT = "does_not_fit"
+TOO_TALL_FOR_PLACEMENT = "too_tall_for_placement"
+LOW_RESOLUTION = "low_resolution"
+THIN_LINES = "thin_lines"
 
 # Shapes shorter than this many times min_feature_mm are close to the limit.
 NEAR_MIN_FACTOR = 2.0
@@ -61,6 +74,10 @@ TRIM_TIME_SHARE = 0.25
 # new size the art is traced again, a little coarser or finer, and a detail right at the
 # limit can still be lost: the logo's ring measured from 60 mm needs 2% more.
 KEEP_MARGIN = 1.05
+
+# How the CLI tells someone to try a suggestion, and how many shape numbers it lists.
+SUGGESTION_FLAGS = {"width_mm": "--width", "max_colors": "--colors"}
+SHOWN_SHAPES = 10
 
 
 @dataclass(frozen=True)
@@ -203,6 +220,41 @@ def _trims(estimate: StitchEstimate) -> Advice | None:
         f"takes about as long as {TRIM_COST_STITCHES} stitches)."
     )
     return Advice(TOO_MANY_TRIMS, "info", message)
+
+
+def colors_before_run(
+    colors_found: int, colors_kept: int, max_colors: int, is_flat_art: bool
+) -> Advice | None:
+    """The color advice the report will give, said before the run. Same code, same
+    suggestion; only the tense differs."""
+    if colors_found <= max_colors:
+        return None
+    if not is_flat_art:
+        message = (
+            f"The artwork is a photo or gradient, so it will be cut to {colors_kept} thread "
+            "colors. Check the preview to see that it still reads well."
+        )
+        return Advice(PHOTO_REDUCED, "info", message)
+    message = (
+        f"The artwork has {colors_found} colors and the limit is {max_colors}. The closest "
+        f"colors will be merged, each into the bigger one. With {colors_found} colors "
+        "allowed, all of them stay."
+    )
+    suggestion = Suggestion("max_colors", colors_found)
+    return Advice(TOO_MANY_COLORS, "warning", message, suggestion=suggestion)
+
+
+def summary_line(advice: Advice) -> str:
+    """One piece of advice as a line for the CLI, with the flag that tries its suggestion."""
+    text = f"{advice.code} ({advice.severity}): {advice.message}"
+    if advice.shapes:
+        shown = ", ".join(advice.shapes[:SHOWN_SHAPES])
+        more = len(advice.shapes) - SHOWN_SHAPES
+        text += f" Shapes {shown}" + (f" and {more} more." if more > 0 else ".")
+    if advice.suggestion:
+        flag = SUGGESTION_FLAGS[advice.suggestion.setting]
+        text += f" Try {flag} {advice.suggestion.value:g}."
+    return text
 
 
 def _numbers(layers: tuple[StitchLayer, ...], test: Callable[[Shape], bool]) -> tuple[str, ...]:

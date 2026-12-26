@@ -6,8 +6,25 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageDraw
 
-from stitchprep.core.analyze import ANALYSIS_VERSION, Analysis, analyze, summary, to_json
-from stitchprep.core.config import ConfigError, hoop_problem
+from stitchprep.core.advice import (
+    DOES_NOT_FIT,
+    LOW_RESOLUTION,
+    PHOTO_REDUCED,
+    THIN_LINES,
+    TOO_MANY_COLORS,
+    TOO_TALL_FOR_PLACEMENT,
+    Suggestion,
+)
+from stitchprep.core.analyze import (
+    ANALYSIS_VERSION,
+    LOW_RES_PX_PER_MM,
+    Analysis,
+    analyze,
+    summary,
+    to_json,
+)
+from stitchprep.core.config import Config, ConfigError, hoop_problem
+from stitchprep.core.pipeline import prepare
 from stitchprep.core.garment import FABRICS, PLACEMENTS, PlacementError
 from stitchprep.core.io_raster import ArtworkError
 
@@ -46,11 +63,25 @@ def check(analysis: Analysis, placement: str):
     return next(check for check in analysis.placements if check.placement == placement)
 
 
+def codes(analysis: Analysis) -> list[str]:
+    return [advice.code for advice in analysis.advice]
+
+
+def find(analysis: Analysis, code: str):
+    return next(advice for advice in analysis.advice if advice.code == code)
+
+
+def small_logo(width_px: int) -> bytes:
+    """The logo saved smaller, as if only a small copy of the art were at hand."""
+    image = Image.open(FIXTURES / "logo.png")
+    return png(image.resize((width_px, width_px), Image.LANCZOS))
+
+
 # What is in the art
 
 
 def test_the_logo_is_flat_art_with_its_four_colors(logo: Analysis) -> None:
-    assert logo.analysis_version == ANALYSIS_VERSION == 2
+    assert logo.analysis_version == ANALYSIS_VERSION == 3
     assert logo.art_px == (800, 800)
     assert logo.flat_art is True
     assert logo.colors_found == 4
@@ -211,6 +242,120 @@ def test_the_fabric_gives_its_stabilizer(logo: Analysis) -> None:
     assert logo.stabilizer is None
 
 
+# Advice before a run
+
+
+def test_the_logo_at_the_default_size_needs_no_advice(logo: Analysis) -> None:
+    assert logo.advice == ()
+
+
+def test_a_design_wider_than_the_hoop_is_a_problem_with_the_widest_width_that_fits() -> None:
+    analysis = analyze(FIXTURES / "logo.png", width_mm=120)
+    advice = find(analysis, DOES_NOT_FIT)
+
+    assert advice.severity == "problem"
+    assert advice.message == f"{hoop_problem(120, 120, (100, 100))} At 100 mm wide it fits."
+    assert advice.suggestion == Suggestion("width_mm", 100)
+
+
+def test_a_design_taller_than_the_hoop_suggests_a_width_where_its_height_fits() -> None:
+    advice = find(analyze(tall_art()), DOES_NOT_FIT)
+
+    assert advice.suggestion == Suggestion("width_mm", 10)
+    assert "taller than the 100 mm hoop" in advice.message
+
+
+def test_the_suggested_width_really_fits() -> None:
+    advice = find(analyze(tall_art(), width_mm=30, hoop_mm=(130, 180)), DOES_NOT_FIT)
+    again = analyze(tall_art(), width_mm=advice.suggestion.value, hoop_mm=(130, 180))
+
+    assert advice.suggestion == Suggestion("width_mm", 18)
+    assert again.size.fits is True
+    assert DOES_NOT_FIT not in codes(again)
+
+
+def test_a_placement_also_limits_the_suggested_width() -> None:
+    logo = FIXTURES / "logo.png"
+    analysis = analyze(logo, placement="left_chest", width_mm=120, hoop_mm=(130, 180))
+
+    assert analysis.size.fits is True  # the hoop takes it, so nothing is a problem
+    assert DOES_NOT_FIT not in codes(analysis)
+    advice = find(analyze(logo, placement="sleeve", width_mm=120), DOES_NOT_FIT)
+    assert advice.suggestion == Suggestion("width_mm", 95)  # a sleeve takes 95 mm at most
+
+
+def test_art_too_tall_for_the_placement_is_a_problem_with_no_width_to_try() -> None:
+    analysis = analyze(tall_art(), placement="cap_front")
+    advice = find(analysis, TOO_TALL_FOR_PLACEMENT)
+
+    assert advice.severity == "problem"
+    assert advice.message == analysis.size.problem
+    assert advice.suggestion is None
+    assert codes(analysis) == [TOO_TALL_FOR_PLACEMENT]  # with no width, no pixels or lines
+
+
+def test_art_with_too_few_pixels_for_its_size_is_a_warning() -> None:
+    analysis = analyze(small_logo(200), width_mm=90)
+    advice = find(analysis, LOW_RESOLUTION)
+
+    assert advice.severity == "warning"
+    assert advice.suggestion is None
+    assert advice.message == (
+        "The art is 200 pixels wide, about 2.2 per mm at 90 mm wide. Under 4 per mm, "
+        "small details can break up and edges come out rough. A copy at least 360 pixels "
+        "wide fixes it."
+    )
+
+
+def test_art_with_enough_pixels_gets_no_resolution_warning() -> None:
+    width_px = round(90 * LOW_RES_PX_PER_MM)
+
+    assert LOW_RESOLUTION not in codes(analyze(small_logo(width_px), width_mm=90))
+
+
+def test_too_many_colors_suggests_allowing_them_all() -> None:
+    advice = find(analyze(FIXTURES / "logo.png", max_colors=2), TOO_MANY_COLORS)
+
+    assert advice.severity == "warning"
+    assert advice.suggestion == Suggestion("max_colors", 4)
+    assert advice.message == (
+        "The artwork has 4 colors and the limit is 2. The closest colors will be merged, "
+        "each into the bigger one. With 4 colors allowed, all of them stay."
+    )
+
+
+def test_a_photo_is_said_to_be_cut_to_its_thread_colors(photo: Analysis) -> None:
+    advice = find(photo, PHOTO_REDUCED)
+
+    assert advice.severity == "info"
+    assert "cut to 6 thread colors" in advice.message
+
+
+def test_lines_too_narrow_to_fill_are_info(lineart: Analysis) -> None:
+    advice = find(lineart, THIN_LINES)
+
+    assert advice.severity == "info"
+    assert advice.suggestion is None
+    assert advice.message.startswith("80% of the lines are under 1 mm wide at 90 mm wide")
+
+
+def test_problems_come_first() -> None:
+    analysis = analyze(FIXTURES / "lineart.png", width_mm=200)
+
+    assert codes(analysis) == [DOES_NOT_FIT, THIN_LINES]
+
+
+@pytest.mark.parametrize("colors", [2, 6])
+def test_color_advice_before_a_run_matches_the_report(colors: int) -> None:
+    for name in ("logo.png", "photo.jpg"):
+        before = analyze(FIXTURES / name, max_colors=colors).advice
+        after = prepare(FIXTURES / name, Config(max_colors=colors)).report.warnings
+        color_codes = {TOO_MANY_COLORS, PHOTO_REDUCED}
+        found = [(a.code, a.suggestion) for a in before if a.code in color_codes]
+        made = [(a.code, a.suggestion) for a in after if a.code in color_codes]
+        assert found == made
+
+
 # Bad choices and bad art
 
 
@@ -262,8 +407,9 @@ def test_a_broken_file_is_refused() -> None:
 def test_to_json_writes_every_field(logo: Analysis) -> None:
     data = json.loads(to_json(logo))
 
-    assert data["analysis_version"] == 2
+    assert data["analysis_version"] == ANALYSIS_VERSION == 3
     assert data["stabilizer"] is None
+    assert data["advice"] == []
     assert data["size"]["width_mm"] == 90
     assert len(data["placements"]) == 5
     assert data["missing"][0]["name"] == "placement"
@@ -295,3 +441,15 @@ def test_summary_of_a_photo_says_so(photo: Analysis) -> None:
     text = "\n".join(summary(photo))
 
     assert "photo or gradient, cut to 6 thread colors" in text
+
+
+def test_summary_lists_the_advice_and_how_to_try_it() -> None:
+    lines = summary(analyze(FIXTURES / "logo.png", width_mm=120))
+
+    assert "  advice      1:" in lines
+    assert any(line.startswith("              does_not_fit (problem): ") for line in lines)
+    assert any(line.endswith("Try --width 100.") for line in lines)
+
+
+def test_summary_says_when_there_is_no_advice(logo: Analysis) -> None:
+    assert "  advice      none" in summary(logo)

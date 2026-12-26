@@ -1,5 +1,6 @@
 """A quick look at the art before it is prepared: what is in it, which sizes and
-placements it fits, how thin its lines get, and which choices are still missing.
+placements it fits, how thin its lines get, which choices are still missing, and the
+advice to give before the run (advice.py lists its codes).
 
 It never runs Ink/Stitch and never makes stitches, so it takes about a second. It is
 for whoever calls the engine (the CLI, the API, any other program) to ask the
@@ -20,9 +21,20 @@ from pathlib import Path
 
 import numpy as np
 
+from stitchprep.core.advice import (
+    DOES_NOT_FIT,
+    LOW_RESOLUTION,
+    THIN_LINES,
+    TOO_TALL_FOR_PLACEMENT,
+    Advice,
+    Suggestion,
+    colors_before_run,
+    summary_line,
+)
 from stitchprep.core.colors import FIND_COLORS, Quantized, quantize, to_hex
 from stitchprep.core.config import Config, ConfigError, hoop_problem
 from stitchprep.core.garment import (
+    MIN_WIDTH_MM,
     PLACEMENTS,
     PlacementError,
     Stabilizer,
@@ -30,13 +42,14 @@ from stitchprep.core.garment import (
     find_fabric,
     find_placement,
     size_for_placement,
+    widest_width,
 )
 from stitchprep.core.io_raster import load_working_copy
 from stitchprep.core.linewidth import Middle, middles, narrowest_line, thin_share
 from stitchprep.core.threads import ThreadChart, load_chart, nearest_thread
 
-# Version 2 added the stabilizer.
-ANALYSIS_VERSION = 2
+# Version 2 added the stabilizer, version 3 the advice.
+ANALYSIS_VERSION = 3
 
 # The working copy has at most this many pixels: about a second on the fixtures, and a
 # pixel is still 0.25 mm on a 250 mm full back.
@@ -52,6 +65,14 @@ DEFAULTS = Config()
 # Lines narrower than this can't be a fill: they pass the fill test only if they survive
 # being shrunk by fill_inset_mm from both sides.
 THIN_LINE_MM = 2 * DEFAULTS.fill_inset_mm
+
+# Art with fewer pixels than this per mm of design gets a warning. Measured on the test
+# art made smaller: at 2 per mm small text lost 24 shapes and outlines moved 0.2 mm; from
+# 3 per mm up they moved under 0.04 mm. 4 leaves room for real art, which is noisier.
+LOW_RES_PX_PER_MM = 4.0
+
+# Float noise is far below this many decimals.
+FLOAT_DECIMALS = 6
 
 PLACEMENT_WORDS = "left chest, sleeve, cap front, full front or full back"
 PLACEMENT_MISSING = (
@@ -107,6 +128,7 @@ class Analysis:
     placements: tuple[SizeCheck, ...]  # at every placement's size, in PLACEMENTS order
     missing: tuple[MissingInput, ...]
     stabilizer: Stabilizer | None  # what to stitch the fabric with, when it is known
+    advice: tuple[Advice, ...]  # what to tell the person before the run, problems first
 
 
 @dataclass(frozen=True)
@@ -145,20 +167,24 @@ def analyze(
         lines=lines,
         narrowest_px=narrowest_line(lines) if found.is_flat_art else None,
     )
+    colors = _colors(found if found.is_flat_art else quantize(copy, config), chart)
+    size = _chosen_size(art, placement, width_mm, hoop_mm)
+    colors_kept = min(len(colors), config.max_colors)
     return Analysis(
         analysis_version=ANALYSIS_VERSION,
         art_px=art_px,
         flat_art=found.is_flat_art,
         colors_found=found.colors_found,
         max_colors=config.max_colors,
-        colors=_colors(found if found.is_flat_art else quantize(copy, config), chart),
+        colors=colors,
         background=to_hex(found.background) if found.background else None,
         transparent=not bool(copy.opaque.all()),
         thread_chart=chart.name,
-        size=_chosen_size(art, placement, width_mm, hoop_mm),
+        size=size,
         placements=tuple(_placement_check(art, key) for key in PLACEMENTS),
         missing=_missing(placement, width_mm, fabric),
         stabilizer=find_fabric(fabric).stabilizer if fabric is not None else None,
+        advice=_advice(art, size, found.colors_found, colors_kept, config.max_colors),
     )
 
 
@@ -181,6 +207,7 @@ def summary(analysis: Analysis) -> list[str]:
     ]
     if analysis.stabilizer:
         lines.append(f"  stabilizer  {analysis.stabilizer.advice}")
+    lines.extend(_advice_lines(analysis.advice))
     if not analysis.missing:
         return [*lines, "  missing     nothing"]
     return [
@@ -300,6 +327,69 @@ def _no_fit(placement: str | None, hoop_mm: tuple[float, float], problem: str) -
         narrowest_line_mm=None,
         thin_line_share=None,
     )
+
+
+def _advice(
+    art: _Art, size: SizeCheck, colors_found: int, colors_kept: int, max_colors: int
+) -> tuple[Advice, ...]:
+    """What to tell the person before the run: problems, then warnings, then info."""
+    found = [
+        _fit_advice(art, size),
+        _resolution_advice(art, size),
+        colors_before_run(colors_found, colors_kept, max_colors, art.flat),
+        _thin_lines_advice(size),
+    ]
+    return tuple(advice for advice in found if advice)
+
+
+def _fit_advice(art: _Art, size: SizeCheck) -> Advice | None:
+    if size.fits or size.problem is None:
+        return None
+    if size.width_mm is None:
+        return Advice(TOO_TALL_FOR_PLACEMENT, "problem", size.problem)
+    widest = widest_width(art.art_px, size.hoop_mm, size.placement)
+    if widest < MIN_WIDTH_MM:
+        return Advice(DOES_NOT_FIT, "problem", size.problem)
+    message = f"{size.problem} At {widest:g} mm wide it fits."
+    return Advice(DOES_NOT_FIT, "problem", message, suggestion=Suggestion("width_mm", widest))
+
+
+def _resolution_advice(art: _Art, size: SizeCheck) -> Advice | None:
+    if size.width_mm is None:
+        return None
+    art_width_px = art.art_px[0]
+    per_mm = art_width_px / size.width_mm
+    if per_mm >= LOW_RES_PX_PER_MM:
+        return None
+    needed = math.ceil(round(size.width_mm * LOW_RES_PX_PER_MM, FLOAT_DECIMALS))
+    message = (
+        f"The art is {art_width_px} pixels wide, about {per_mm:.1f} per mm at "
+        f"{size.width_mm:g} mm wide. Under {LOW_RES_PX_PER_MM:g} per mm, small details can "
+        f"break up and edges come out rough. A copy at least {needed} pixels wide fixes it."
+    )
+    return Advice(LOW_RESOLUTION, "warning", message)
+
+
+def _thin_lines_advice(size: SizeCheck) -> Advice | None:
+    if not size.thin_line_share:  # None for a photo, 0 when no line is that thin
+        return None
+    share = round(size.thin_line_share * 100)
+    message = (
+        f"{share}% of the lines are under {THIN_LINE_MM:g} mm wide at {size.width_mm:g} mm "
+        "wide, too narrow to fill. Lines that thin are sewn as a single running stitch, or "
+        "merged into the color next to them when they sit between two colors. The report "
+        "says which."
+    )
+    return Advice(THIN_LINES, "info", message)
+
+
+def _advice_lines(advice: tuple[Advice, ...]) -> list[str]:
+    if not advice:
+        return ["  advice      none"]
+    return [
+        f"  advice      {len(advice)}:",
+        *(f"              {summary_line(item)}" for item in advice),
+    ]
 
 
 def _missing(

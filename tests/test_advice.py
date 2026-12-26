@@ -4,12 +4,16 @@ from shapely.geometry import MultiLineString, Polygon, box
 
 from stitchprep.core.advice import (
     DETAILS_LOST,
+    DOES_NOT_FIT,
     KEEP_MARGIN,
+    LOW_RESOLUTION,
     NEAR_MINIMUM_SIZE,
     PHOTO_REDUCED,
     SATIN_CANDIDATES,
+    THIN_LINES,
     TOO_MANY_COLORS,
     TOO_MANY_TRIMS,
+    TOO_TALL_FOR_PLACEMENT,
     TRIM_COST_STITCHES,
     DesignFacts,
     Suggestion,
@@ -210,6 +214,10 @@ def test_every_code_is_snake_case_and_appears_once():
         NEAR_MINIMUM_SIZE,
         SATIN_CANDIDATES,
         TOO_MANY_TRIMS,
+        DOES_NOT_FIT,
+        TOO_TALL_FOR_PLACEMENT,
+        LOW_RESOLUTION,
+        THIN_LINES,
     ]
 
     assert len(set(codes)) == len(codes)

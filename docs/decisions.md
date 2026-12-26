@@ -260,3 +260,8 @@ Report
 - The stabilizer is structured (backing, topping) as well as written out. Why: a program can show or filter by it, and people read the sentence.
 - The analysis gives the stabilizer too (analysis version 2). Why: a caller that asks for the fabric gets the advice before the design is made.
 - Placement sizes are floats, like every other length. Why: with whole numbers a report written with a placement's hoop said 100 where the API's said 100.0, so the same design gave two different report files.
+- The analysis gives advice before a run, in the same form as the report's (analysis version 3). Why: a caller checks a design with the codes and suggestions it already knows, and only problems stop a run.
+- Before-run color advice uses the report's codes and suggestions, and a test checks the two agree on the fixtures. Why: what the person is told before the run must match what the run then says.
+- `does_not_fit` suggests the widest width that fits the hoop and the placement. Why: it is the one change that makes the design fit, and `widest_width()` already gives it for lost details.
+- Art under 4 pixels per mm at its size gets `low_resolution`, with no setting suggested. Why: measured on the fixtures made smaller, small text lost 24 shapes at 2 px per mm and was fine from 3 up, so 4 leaves a margin; the fix is a bigger file, and shrinking the design changes what the person asked for.
+- `thin_lines` is info with no suggestion. Why: thin lines are often meant (line art is all running stitch), and only the run can say which ones merge, so the report's `details_lost` gives the width then.
