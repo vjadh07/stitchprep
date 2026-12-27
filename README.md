@@ -203,6 +203,9 @@ per `report_version` and `analysis_version`, and `tests/test_contract.py` fails 
 gives a key or type that isn't saved, or drops one that is. To change a shape on purpose,
 raise the version, then run `STITCHPREP_WRITE_CONTRACT=1 pytest tests/test_contract.py`.
 
+`tests/test_cli.py` also follows the advice: for five samples a run or a look prints a
+suggestion like `Try --width 81.`, and running again with that flag must help.
+
 ## Docs
 
 - `docs/decisions.md`: every design decision and why

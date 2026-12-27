@@ -1,5 +1,6 @@
 import argparse
 import json
+import re
 import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -283,3 +284,69 @@ def test_analyze_of_a_broken_file_is_a_plain_error(capsys, tmp_path):
 
     assert code == 2
     assert "Could not read the artwork" in capsys.readouterr().err
+
+
+TRY = re.compile(r"Try (--width|--colors) (\d+(?:\.\d+)?)\.")
+SETTINGS = {"--width": "width_mm", "--colors": "max_colors"}
+# The app's success samples, the same steps through the CLI: a run, or a look with
+# --analyze, prints a suggestion, and running again with it helps. (art, flags, look first,
+# the advice that suggests the change)
+FOLLOWED = [
+    pytest.param(
+        "logo.png",
+        ["--placement", "left_chest", "--fabric", "fleece", "--colors", "2"],
+        False,
+        "too_many_colors",
+        id="logo-colors",
+    ),
+    pytest.param(
+        "text.png", ["--width", "50", "--fabric", "woven"], False, "details_lost", id="text-width"
+    ),
+    pytest.param(
+        "lineart.png",
+        ["--placement", "left_chest", "--fabric", "knit", "--width", "120"],
+        True,
+        "does_not_fit",
+        id="lineart-fit",
+    ),
+    pytest.param(
+        "gradient.png",
+        ["--placement", "sleeve", "--fabric", "knit", "--width", "120"],
+        True,
+        "does_not_fit",
+        id="gradient-fit",
+    ),
+    pytest.param(
+        "photo.jpg",
+        ["--width", "120", "--colors", "4", "--fabric", "woven"],
+        True,
+        "does_not_fit",
+        id="photo-fit",
+    ),
+]
+
+
+@pytest.mark.parametrize(("art", "flags", "look_first", "code"), FOLLOWED)
+def test_running_again_with_the_printed_suggestion_helps(
+    capsys, tmp_path, art, flags, look_first, code
+):
+    first_out = tmp_path / "first.json"
+    first = [str(FIXTURES / art), *flags, "--report", str(first_out)]
+    first += ["--analyze"] if look_first else ["-o", str(tmp_path / "first.svg")]
+    assert main(first) == 0
+    line = next(line for line in capsys.readouterr().out.splitlines() if f"{code} (" in line)
+    flag, value = TRY.search(line).groups()
+
+    second_out = tmp_path / "second.json"
+    again = [str(FIXTURES / art), *flags, flag, value, "-o", str(tmp_path / "second.svg")]
+    assert main([*again, "--report", str(second_out)]) == 0
+    second = json.loads(second_out.read_text(encoding="utf-8"))
+    assert second[SETTINGS[flag]] == float(value)
+    codes = [advice["code"] for advice in second["warnings"]]
+    if code == "details_lost" and code in codes:
+        # A bigger size can bring a speck up to a shape the rules drop: it was lost at the
+        # first size too, as a speck, so fewer shapes lost is what the suggestion promises.
+        first_report = json.loads(first_out.read_text(encoding="utf-8"))
+        assert len(second["changes"]) < len(first_report["changes"])
+    else:
+        assert code not in codes
