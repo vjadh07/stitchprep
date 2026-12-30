@@ -57,3 +57,24 @@ from `--report`.
 
 Color changes matched on all five too. The spec's formula (fill area / (row spacing x
 stitch length) + running length / stitch length) gave 3223 for the logo, 62% under.
+
+### M9: machine files read back
+
+2026-12-29, same setup, engine f1eefc5. Each DST and PES is read back with the engine's
+own readers (`stitchprep/quality/dst.py` and `pes.py`) and checked against Ink/Stitch's
+CSV of the same design with `stitchprep/quality/compare.py`. Cuts are trims plus color
+changes. Every needle point in every file was within 0.07 mm of the plan, the rounding to
+tenths of a mm, and no file split a stitch.
+
+| Design | Stitches (plan, DST, PES) | Cuts (plan, DST, PES) | Color changes | Sews the plan |
+| ------ | ------------------------- | --------------------- | ------------- | ------------- |
+| logo | 8490, 8490, 8490 | 5, 5, 5 | 3, 3, 3 | DST yes, PES yes |
+| lineart | 1001, 1001, 1001 | 4, 4, 4 | 0, 0, 0 | DST yes, PES yes |
+| text | 1379, 1379, 1379 | 39, 39, 39 | 1, 1, 1 | DST yes, PES yes |
+| gradient | 9666, 9666, 9666 | 5, 5, 5 | 5, 5, 5 | DST yes, PES yes |
+| photo | 11838, 11838, 11838 | 17, 23, 33 | 5, 5, 5 | DST no, PES no |
+
+The photo's extra cuts are its 16 untrimmed jumps from the fill underlay. The PES cuts
+all 16 (every jump after the first is written with the trim bit). The DST cuts the 6 that
+need 3 or more jump records, on a machine that cuts after 3 jumps. The PES thread colors
+were the planned ones on all five.
