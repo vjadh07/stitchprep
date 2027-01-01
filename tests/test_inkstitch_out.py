@@ -57,6 +57,10 @@ def trimmed(shape: Shape) -> Shape:
     return dataclasses.replace(shape, params=dataclasses.replace(shape.params, trim_after=True))
 
 
+def tripled(shape: Shape) -> Shape:
+    return dataclasses.replace(shape, params=dataclasses.replace(shape.params, bean_repeats=1))
+
+
 def _parse(svg: str) -> ET.Element:
     return ET.fromstring(svg.encode())
 
@@ -187,6 +191,20 @@ def test_running_stitch_carries_ink_stitch_stroke_settings():
     assert path.get(f"{INKSTITCH}fill_method") is None
 
 
+def test_a_triple_run_tells_ink_stitch_to_sew_each_stitch_back_and_forth():
+    layers = (StitchLayer((18, 18, 18), (tripled(running(HAIRLINE, LINE)),)),)
+
+    path = _first_path(_write(layers, 90.0, 90.0))
+
+    assert path.get(f"{INKSTITCH}bean_stitch_repeats") == "1"
+
+
+def test_a_plain_running_stitch_leaves_bean_stitch_out():
+    path = _first_path(_write(RUNNING_LAYERS, 90.0, 90.0))
+
+    assert path.get(f"{INKSTITCH}bean_stitch_repeats") is None
+
+
 def test_running_stitch_writes_its_route_with_one_subpath_per_line():
     lines = MultiLineString([[(50, 50), (55, 50)], [(55, 50), (55, 55)], [(55, 50), (60, 50)]])
     layers = (StitchLayer(color=(0, 0, 0), shapes=(running(HAIRLINE, lines),)),)
@@ -299,7 +317,8 @@ def test_every_ink_stitch_attribute_written_is_recorded_in_the_docs():
         StitchLayer(layer.color, tuple(trimmed(shape) for shape in layer.shapes))
         for layer in LAYERS + RUNNING_LAYERS
     )
-    root = _parse(_write(LAYERS + with_trims, 90.0, 90.0))
+    triple = (StitchLayer((18, 18, 18), (tripled(running(HAIRLINE, LINE)),)),)
+    root = _parse(_write(LAYERS + with_trims + triple, 90.0, 90.0))
     written = {
         name.removeprefix(INKSTITCH)
         for element in root.iter()

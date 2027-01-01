@@ -70,6 +70,12 @@ class Config:
     # default, because our lines are mostly small lettering and fine detail.
     running_stitch_length_mm: float = 2.0
 
+    # Lines sewn over a fill, like a drawcord on a jacket, go back and forth this many
+    # times per stitch (Ink/Stitch's bean stitch): 1 sews every stitch three times, so
+    # the line stands out instead of sinking into the fill under it. 0 sews it once.
+    # Lines on bare fabric are always sewn once.
+    drawn_line_repeats: int = 1
+
     # Cut the thread after a shape when the jump to the next shape of the same color is
     # longer than this. Shorter jumps are sewn as one plain stitch, which shows as a
     # thread on bare fabric, so this is kept short.
@@ -82,6 +88,7 @@ class Config:
     def __post_init__(self) -> None:
         _check_positive_numbers(self)
         _check_max_colors(self.max_colors)
+        _check_repeats(self.drawn_line_repeats)
         _check_bool("remove_background", self.remove_background)
         _check_bool("fill_underlay", self.fill_underlay)
         _check_fits_hoop(self)
@@ -122,6 +129,13 @@ def _check_max_colors(value: object) -> None:
     # bool is a subclass of int in Python, so rule it out explicitly.
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ConfigError(f"max_colors must be a whole number of at least 1, got {value!r}.")
+
+
+def _check_repeats(value: object) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ConfigError(
+            f"drawn_line_repeats must be a whole number of at least 0, got {value!r}."
+        )
 
 
 def _check_bool(name: str, value: object) -> None:

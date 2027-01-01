@@ -47,15 +47,15 @@ GOLDEN_STITCH_TYPES = {  # (fill, running stitch)
 LOGO_SHAPES_PER_COLOR = [3, 3, 1, 2]
 
 # What Ink/Stitch 3.3.0 made of each output (stitches, trims), read from its CSV export
-# on 2026-12-17, the photo again on 2027-01-01 once lines drawn on a color were kept,
-# holes holding only details were filled, and thin shapes unlike the colors around
-# them were kept (docs/stitch-tests.md). The estimate must stay within 10% of these.
+# on 2026-12-17, the photo again on 2027-01-01 after each step of the line fix from
+# Viraj's skier, last when lines sewn over a fill became triple runs
+# (docs/stitch-tests.md). The estimate must stay within 10% of these.
 INKSTITCH_COUNTS = {
     "logo.png": (8490, 2),
     "lineart.png": (1001, 4),
     "text.png": (1379, 38),
     "gradient.png": (9666, 0),
-    "photo.jpg": (12646, 61),
+    "photo.jpg": (12986, 61),
 }
 WHITE = (255, 255, 255)
 NAVY = (29, 43, 83)

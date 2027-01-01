@@ -97,6 +97,22 @@ def test_running_stitches_get_a_stitch_length_and_a_route():
     assert params.route.equals(layer.shapes[0].centerline)
 
 
+def test_a_line_sewn_over_a_fill_is_a_triple_run():
+    over_navy = dataclasses.replace(_running(), over=(29, 43, 83))
+    [layer] = assign_params((StitchLayer((0, 0, 0), (over_navy, _running())),), Config())
+
+    assert [shape.params.bean_repeats for shape in layer.shapes] == [1, 0]
+
+
+def test_lines_over_a_fill_can_be_sewn_once():
+    over_navy = dataclasses.replace(_running(), over=(29, 43, 83))
+    config = Config(drawn_line_repeats=0)
+
+    [layer] = assign_params((StitchLayer((0, 0, 0), (over_navy,)),), config)
+
+    assert layer.shapes[0].params.bean_repeats == 0
+
+
 def test_branching_running_stitch_gets_one_continuous_route():
     lines = MultiLineString([[(0, 0), (5, 0)], [(5, 0), (10, 0)], [(5, 0), (5, 3)]])
     shape = Shape(StitchType.RUNNING, box(0, -0.2, 10, 3), lines, 0.4, 10.0, False)

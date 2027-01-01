@@ -12,7 +12,9 @@ row spacing apart, cut by the shape) and counts per piece:
 - fill rows, top and underlay: length / stitch length + ROW_PIECE_STITCHES per piece.
   Underlay rows are 3 times the row spacing apart on the inset shape, Ink/Stitch's
   default (fill_stitch.py L722 and L732 in v3.3.0).
-- running stitches: length / stitch length + 1 per piece.
+- running stitches: length / stitch length + 1 per piece. A bean stitch sews each
+  stitch forward, then back and forward again once per repeat, so a triple run (1
+  repeat) counts 3 times (running_stitch.py L490 in v3.3.0).
 - ties: TIE_STITCHES every time the thread starts, which is once per color and again
   after every trim.
 
@@ -82,7 +84,8 @@ def running_stitches(shape: Shape) -> float:
     if not isinstance(params, RunningParams):
         raise ValueError("Shapes have no stitch settings yet. Run params.assign_params first.")
     pieces = params.route.geoms
-    return sum(piece.length / params.stitch_length_mm + 1 for piece in pieces)
+    sewn = 1 + 2 * params.bean_repeats
+    return sum(piece.length / params.stitch_length_mm * sewn + 1 for piece in pieces)
 
 
 def _color_stitches(layer: StitchLayer) -> float:

@@ -152,3 +152,23 @@ Counts from Ink/Stitch's CSV export at 90 mm.
 Again only the photo changed: 62 lines (was 57), 5 more trims. Its DST and PES read back
 with the same 12646 needle points and 9 color changes as the plan, and the same known
 extra cuts before untrimmed underlay jumps (DST 5, PES 15).
+
+### M9: lines over a fill sewn as triple runs
+
+2027-01-01, same setup. Lines sewn over a fill carry `inkstitch:bean_stitch_repeats`
+"1", so Ink/Stitch sews each of their stitches three times. Counts from Ink/Stitch's
+CSV export at 90 mm.
+
+| Design | Ink/Stitch stitches | Report estimate | Off by | Ink/Stitch trims | Report trims | Color changes |
+| ------ | ------------------- | --------------- | ------ | ---------------- | ------------ | ------------- |
+| logo | 8490 | 8575 | +1.0% | 2 | 2 | 3 |
+| lineart | 1001 | 1097 | +9.6% | 4 | 4 | 0 |
+| text | 1379 | 1254 | -9.1% | 38 | 38 | 1 |
+| gradient | 9666 | 9645 | -0.2% | 0 | 0 | 5 |
+| photo | 12986 | 12267 | -5.5% | 61 | 61 | 9 |
+
+Only the photo has lines over a fill (62), so only it changed: 340 more stitches.
+Its DST and PES read back with the same 12986 needle points and 9 color changes as the
+plan, and the same known extra cuts (DST 5, PES 15). In its stitch scores the needle
+points on red spots of the density map went from 4344 to 4757, as expected with three
+needle points on each spot of a triple run.

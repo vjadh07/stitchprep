@@ -157,9 +157,12 @@ def _stitch_settings(shape: Shape, number: str) -> dict[str, str]:
             _inkstitch("fill_underlay_inset_mm"): _num(params.underlay_inset_mm),
         }
     if isinstance(params, RunningParams) and shape.stitch is StitchType.RUNNING:
+        repeats = params.bean_repeats
+        bean = {_inkstitch("bean_stitch_repeats"): str(repeats)} if repeats else {}
         return {
             _inkstitch("stroke_method"): "running_stitch",
             _inkstitch("running_stitch_length_mm"): _num(params.stitch_length_mm),
+            **bean,
         }
     raise ValueError(
         f"Shape {number} has no matching stitch settings. Run params.assign_params first."

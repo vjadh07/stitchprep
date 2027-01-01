@@ -66,6 +66,13 @@ def test_a_running_stitch_counts_its_length_plus_one_per_piece():
     assert running_stitches(running([(0, 0), (4, 0)], [(10, 0), (14, 0)])) == pytest.approx(6)
 
 
+def test_a_triple_run_sews_every_stitch_three_times():
+    line = running([(0, 0), (10, 0)])
+    triple = dataclasses.replace(line, params=dataclasses.replace(line.params, bean_repeats=1))
+
+    assert running_stitches(triple) == pytest.approx(3 * 10 / 2 + 1)
+
+
 def test_every_start_of_the_thread_adds_tie_stitches():
     first, second = running([(0, 0), (10, 0)], trim=True), running([(20, 0), (30, 0)])
     layers = (

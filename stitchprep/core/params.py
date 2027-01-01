@@ -3,7 +3,8 @@
 Fills get rows along their long axis (from the spec), a row spacing and stitch
 length, and an underlay at right angles to the top stitches. Running stitches get a
 stitch length and a route: one continuous line per connected piece of the
-centerline (see route.py). The numbers come from the config, so they live in one place.
+centerline (see route.py). A line sewn over a fill is a triple run, so it shows on the
+fill. The numbers come from the config, so they live in one place.
 
 Angles follow Ink/Stitch: degrees counter-clockwise from horizontal as seen on the
 page, where y points down. A row and its reverse are the same line, so angles are
@@ -40,6 +41,7 @@ class RunningParams:
     stitch_length_mm: float
     route: MultiLineString  # the needle's path, one continuous line per connected piece
     trim_after: bool = False  # cut the thread after this shape (set by order.py)
+    bean_repeats: int = 0  # each stitch sewn back and forth this many more times
 
 
 StitchParams = FillParams | RunningParams
@@ -71,7 +73,10 @@ def underlay_angle(fill_angle_deg: int) -> int:
 
 def _with_params(shape: Shape, config: Config) -> Shape:
     if shape.stitch is StitchType.RUNNING:
-        params = RunningParams(config.running_stitch_length_mm, route(shape.centerline))
+        repeats = config.drawn_line_repeats if shape.over is not None else 0
+        params = RunningParams(
+            config.running_stitch_length_mm, route(shape.centerline), bean_repeats=repeats
+        )
         return replace(shape, params=params)
     angle = fill_angle(shape.area)
     params = FillParams(

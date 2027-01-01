@@ -58,6 +58,20 @@ def test_m3_stitch_defaults():
     assert config.running_stitch_length_mm == 2.0
 
 
+def test_lines_over_a_fill_are_a_triple_run_by_default():
+    assert Config().drawn_line_repeats == 1
+
+
+@pytest.mark.parametrize("bad_repeats", [-1, 1.5, True, "1", None])
+def test_drawn_line_repeats_must_be_a_whole_number_of_at_least_zero(bad_repeats):
+    with pytest.raises(ConfigError, match="drawn_line_repeats"):
+        Config(drawn_line_repeats=bad_repeats)
+
+
+def test_drawn_lines_can_be_sewn_once():
+    assert Config(drawn_line_repeats=0).drawn_line_repeats == 0
+
+
 def test_m4_defaults():
     config = Config()
 

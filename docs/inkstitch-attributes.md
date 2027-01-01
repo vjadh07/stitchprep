@@ -4,7 +4,8 @@ Every attribute name, value, and namespace URI below was checked against the Ink
 source. Links point at the v3.3.0 release (the version people install), commit
 [`b0edd96`](https://github.com/inkstitch/inkstitch/tree/b0edd96311ece82ee48816dc93466274b12c2a9c).
 The same names were also checked on `main` at commit `c9a1a05` (December 2026), and
-none had changed.
+none had changed. `bean_stitch_repeats`, added on 2027-01-01, was checked on `main` at
+commit `5a3988c` the same day.
 
 `stitchprep/core/inkstitch_out.py` writes these. A test fails if it writes an
 `inkstitch:` attribute that is not listed here.
@@ -43,6 +44,7 @@ The second link is where the setting is defined, with its default.
 | --------- | ------------ | --------- | ------------------ | ------------ |
 | `inkstitch:stroke_method` | Stroke type | `running_stitch` | `running_stitch` | [tags.py#L126](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/svg/tags.py#L126), [stroke.py#L77](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/elements/stroke.py#L77), [stroke.py#L85](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/elements/stroke.py#L85) |
 | `inkstitch:running_stitch_length_mm` | Stitch length along the line | 2 | 2.5 | [tags.py#L129](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/svg/tags.py#L129), [stroke.py#L155](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/elements/stroke.py#L155) |
+| `inkstitch:bean_stitch_repeats` | Bean stitch: sews each stitch back and forth this many more times. A string of whole numbers with spaces; one number repeats for every stitch. 1 sews each stitch three times. | `1` on lines sewn over a fill; left out on lines on fabric | 0 | [tags.py#L127](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/svg/tags.py#L127), [stroke.py#L116](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/elements/stroke.py#L116), [stroke.py#L963](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/elements/stroke.py#L963), [element.py#L165](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/elements/element.py#L165), [running_stitch.py#L490](https://github.com/inkstitch/inkstitch/blob/b0edd96311ece82ee48816dc93466274b12c2a9c/lib/stitches/running_stitch.py#L490) |
 
 ## Trim attribute (on any path that needs a trim after it)
 
