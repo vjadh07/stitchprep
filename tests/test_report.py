@@ -189,6 +189,19 @@ def test_summary_reads_as_plain_lines():
     assert "satin_candidates (info):" in text
 
 
+def test_a_color_sewn_in_two_blocks_counts_as_one_color():
+    # Lines drawn on a color sewn later get a second block of their color at the end.
+    layers = (*LAYERS, StitchLayer(NAVY, (running(),)))
+    estimate = StitchEstimate(total=4400, per_color=(4000, 321, 79), trims=1, color_changes=2)
+
+    report = report_for(layers=layers, estimate=estimate, colors_found=9, is_flat_art=False)
+
+    assert [line.number for line in report.colors] == [1, 2, 3]
+    assert any("colors      2 of max 6" in line for line in summary(report))
+    [reduced] = [warning for warning in report.warnings if warning.code == "photo_reduced"]
+    assert "reduced to 2 thread colors" in reduced.message
+
+
 def test_summary_tells_how_to_try_a_suggestion():
     text = "\n".join(summary(report_for(colors_found=5, config=Config(max_colors=2))))
 

@@ -142,7 +142,8 @@ def summary(report: Report) -> list[str]:
         f"  size        {report.width_mm:g} x {report.height_mm:g} mm "
         f"(hoop {report.hoop_mm[0]:g} x {report.hoop_mm[1]:g} mm)",
         *_fabric_summary(report),
-        f"  colors      {len(report.colors)} of max {report.max_colors}, "
+        f"  colors      {len({line.color for line in report.colors})} of max "
+        f"{report.max_colors}, "
         f"nearest threads from {report.thread_chart}:",
         *(_color_summary(line) for line in report.colors),
         f"  background  {background}",

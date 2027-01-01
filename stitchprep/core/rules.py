@@ -10,10 +10,16 @@
    change that) and is classified as one piece by the width of its thin part:
    - smaller than min_feature_mm in every direction: too small to stitch.
    - at least running_max_width_mm wide: a fill anyway (only with a large inset).
-   - mostly bordered by other stitched shapes: a sliver between colors, too thin.
+   - mostly bordered by one other color it stands out from: a line drawn on that
+     color, like a drawcord on a jacket. It is a running stitch sewn over that color's
+     fill.
+   - mostly bordered by other stitched shapes of several colors: a sliver between
+     colors, too thin.
    - otherwise it is a line on fabric: a running stitch along its centerline.
 3. Shapes that are too small or too thin merge into the fill they share the most
    border with, so no fabric shows through. With no fill next to them, they are removed.
+   A line drawn on a color merges its area into that color's fill the same way, so the
+   fill runs on under the line.
 4. Long fills up to satin_max_width_mm wide are flagged as satin candidates.
 
 scale_to_keep says how much bigger the design must be for a dropped shape to be
@@ -34,6 +40,7 @@ import numpy as np
 import shapely
 from shapely import affinity
 from shapely.geometry import MultiLineString, Polygon, box
+from skimage.color import rgb2lab
 
 from stitchprep.core.centerline import centerline
 from stitchprep.core.colors import RGB
@@ -58,6 +65,17 @@ HAIRLINE_INSET_SHARE = 0.5
 # colors. Slivers in the fixtures are at 74% to 100%; a line on fabric
 # is at 0%, and an outline drawn around a shape touches it on one side, about 50%.
 WEDGED_SHARE = 0.75
+
+# A thin shape between colors with at least this share of its outline on one color is
+# a line drawn on that color. A sliver along the edge where two colors meet borders
+# each about half.
+ONE_COLOR_SHARE = 0.75
+
+# A line drawn on a color is kept only if it stands out from it by at least this much
+# (CIE76 delta E). In photo.jpg the thin bands of shading inside a color are mostly 15
+# to 25 from it; the cords, zips and seams of a drawing (Viraj's skier) are further.
+# Closer lines would barely show in thread and cost trims.
+DRAWN_LINE_MIN_DELTA_E = 25.0
 
 # Fills at least this many times longer than they are wide count as "long" for satin.
 SATIN_MIN_ASPECT = 3.0
@@ -96,6 +114,7 @@ class Shape:
     length_mm: float  # long side of the tightest rotated box around it
     satin_candidate: bool  # long fill narrow enough for satin, once satin exists
     params: StitchParams | None = None  # stitch settings, filled in by params.assign_params
+    over: RGB | None = None  # a line drawn on another color: that color, sewn before it
 
 
 @dataclass(frozen=True)
@@ -121,11 +140,15 @@ class Change:
 class _Kind(Enum):
     FILL = "fill"
     RUNNING = "running"
+    DRAWN_ON = "drawn on"  # a line drawn on another color, sewn over its fill
     TOO_SMALL = "too small"
     TOO_THIN = "too thin"
 
 
 _DROPPED = (_Kind.TOO_SMALL, _Kind.TOO_THIN)
+
+# Shapes whose area goes into a neighboring fill.
+_MERGED = (*_DROPPED, _Kind.DRAWN_ON)
 
 
 @dataclass(frozen=True)
@@ -149,9 +172,16 @@ class _Neighbors:
     measured without rounding gaps."""
 
     def __init__(
-        self, polygons: list[Polygon], canvas_mm: tuple[float, float], config: Config
+        self,
+        polygons: list[Polygon],
+        owners: list[int],
+        colors: list[RGB],
+        canvas_mm: tuple[float, float],
+        config: Config,
     ) -> None:
         self.polygons = np.array(polygons, dtype=object)
+        self.owners = owners
+        self.lab = rgb2lab(np.array([colors], dtype=np.uint8))[0] if colors else np.empty((0, 3))
         self.grown = shapely.buffer(self.polygons, TOUCH_MM, join_style="mitre")
         self.tree = shapely.STRtree(self.polygons)
         fabric = _fabric(self.polygons, canvas_mm, config)
@@ -176,6 +206,21 @@ class _Neighbors:
         exposed = sum(_covered(outline, self.fabric[hits]))
         return max(0.0, 1.0 - exposed / outline.length)
 
+    def drawn_on(self, shape: Polygon, own: int) -> bool:
+        """True if the shape is a line drawn on one other color: that color borders most
+        of its outline and it stands out from it. own is the shape's color."""
+        others = [j for j in self.touching(shape, skip=-1) if self.owners[j] != own]
+        by_color: dict[int, float] = defaultdict(float)
+        for j, length in zip(others, _covered(shape.boundary, self.grown[others])):
+            by_color[self.owners[j]] += length
+        if not by_color:
+            return False
+        under = max(sorted(by_color), key=by_color.__getitem__)
+        if by_color[under] < ONE_COLOR_SHARE * shape.boundary.length:
+            return False
+        contrast = float(np.linalg.norm(self.lab[own] - self.lab[under]))
+        return contrast >= DRAWN_LINE_MIN_DELTA_E
+
 
 def _fabric(polygons: np.ndarray, canvas_mm: tuple[float, float], config: Config) -> np.ndarray:
     """Unstitched areas inside the canvas that are big enough to see."""
@@ -190,9 +235,11 @@ def apply_rules(
     """Classify every shape. canvas_mm is the design's (width, height)."""
     owners = [index for index, layer in enumerate(layers) for _ in layer.shapes]
     pieces = [_measure(shape) for layer in layers for shape in layer.shapes]
-    neighbors = _Neighbors([piece.polygon for piece in pieces], canvas_mm, config)
+    colors = [layer.color for layer in layers]
+    polygons = [piece.polygon for piece in pieces]
+    neighbors = _Neighbors(polygons, owners, colors, canvas_mm, config)
     borders = [neighbors.shared_borders(i) for i in range(len(pieces))]
-    plans = [_plan(piece, neighbors, config) for piece in pieces]
+    plans = [_plan(piece, owner, neighbors, config) for piece, owner in zip(pieces, owners)]
     targets = _merge_targets(plans, borders)
 
     stitch_layers = _build_layers(layers, owners, pieces, plans, targets, config)
@@ -261,7 +308,7 @@ def _covered(line, grown_others: np.ndarray) -> list[float]:
     return [float(length) for length in shapely.length(shapely.intersection(line, grown_others))]
 
 
-def _plan(piece: _Piece, neighbors: _Neighbors, config: Config) -> _Plan:
+def _plan(piece: _Piece, owner: int, neighbors: _Neighbors, config: Config) -> _Plan:
     cores = _cores(piece, config)
     core_area = sum(core.area for core in cores)
     if cores and core_area >= CORE_MIN_SHARE * piece.polygon.area:
@@ -273,9 +320,12 @@ def _plan(piece: _Piece, neighbors: _Neighbors, config: Config) -> _Plan:
 
     thin = _Piece(piece.polygon, _thin_width(piece, cores), piece.length)
     between_colors = neighbors.away_from_fabric(piece.polygon) >= WEDGED_SHARE
-    kind = _classify_thin(thin, between_colors, config)
+    drawn_on = between_colors and neighbors.drawn_on(piece.polygon, owner)
+    kind = _classify_thin(thin, between_colors, config, drawn_on)
     if kind is _Kind.RUNNING:
         return _Plan(kind, None, (thin,))
+    if kind is _Kind.DRAWN_ON:
+        return _Plan(kind, None, (thin,), between_colors)
     fill = piece.polygon if kind is _Kind.FILL else None
     return _Plan(kind, fill, (), between_colors)
 
@@ -317,25 +367,28 @@ def _hairlines(piece: _Piece, neighbors: _Neighbors, config: Config) -> list[_Pi
     return lines
 
 
-def _classify_thin(piece: _Piece, between_colors: bool, config: Config) -> _Kind:
+def _classify_thin(
+    piece: _Piece, between_colors: bool, config: Config, drawn_on: bool = False
+) -> _Kind:
     if piece.length < config.min_feature_mm:
         return _Kind.TOO_SMALL
     if piece.width >= config.running_max_width_mm:
         return _Kind.FILL
     if between_colors:
-        return _Kind.TOO_THIN
+        return _Kind.DRAWN_ON if drawn_on else _Kind.TOO_THIN
     return _Kind.RUNNING
 
 
 def _merge_targets(plans: list[_Plan], borders: list[dict[int, float]]) -> dict[int, int]:
-    """Fill shape each dropped shape merges into. A shape next to a fill merges into
-    the fill it shares the most border with. A shape that only touches other dropped
-    shapes follows them into their fill. Shapes missing here are removed.
+    """Fill shape each dropped shape, or line drawn on a color, merges into. A shape
+    next to a fill merges into the fill it shares the most border with. A shape that
+    only touches other dropped shapes follows them into their fill. Shapes missing here
+    are removed.
 
     Each pass only looks at targets settled in earlier passes, so the result does not
     depend on the order of the shapes."""
     fills = {i for i, plan in enumerate(plans) if plan.kind is _Kind.FILL}
-    pending = [i for i, plan in enumerate(plans) if plan.kind in _DROPPED]
+    pending = [i for i, plan in enumerate(plans) if plan.kind in _MERGED]
     targets: dict[int, int] = {}
     while pending:
         settled = dict(targets)
@@ -371,7 +424,12 @@ def _build_layers(
             merged = shapely.union_all([plan.fill, *incoming[i]]) if incoming[i] else plan.fill
             fills = [p for p in polygons_in(merged) if p.area >= NOISE_AREA_MM2]
             shapes[owners[i]].extend(_fill(p, config) for p in fills)
-        shapes[owners[i]].extend(_running(line, config) for line in plan.lines)
+        over = None
+        if plan.kind is _Kind.DRAWN_ON and i in targets:
+            if owners[targets[i]] == owners[i]:
+                continue  # the color under it merged into its own color: it is that fill
+            over = layers[owners[targets[i]]].color
+        shapes[owners[i]].extend(_running(line, config, over) for line in plan.lines)
     return tuple(
         StitchLayer(color=layer.color, shapes=tuple(shapes[index]))
         for index, layer in enumerate(layers)
@@ -392,7 +450,7 @@ def _fill(polygon: Polygon, config: Config) -> Shape:
     )
 
 
-def _running(piece: _Piece, config: Config) -> Shape:
+def _running(piece: _Piece, config: Config, over: RGB | None = None) -> Shape:
     return Shape(
         stitch=StitchType.RUNNING,
         area=piece.polygon,
@@ -400,6 +458,7 @@ def _running(piece: _Piece, config: Config) -> Shape:
         width_mm=piece.width,
         length_mm=piece.length,
         satin_candidate=False,
+        over=over,
     )
 
 

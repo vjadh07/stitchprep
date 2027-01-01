@@ -114,7 +114,7 @@ def report_advice(
 ) -> tuple[Advice, ...]:
     """The report's advice, warnings first, each code at most once."""
     found = [
-        _color_advice(len(layers), config.max_colors, facts),
+        _color_advice(len({layer.color for layer in layers}), config.max_colors, facts),
         _details_lost(changes, config, facts) if facts.is_flat_art else None,
         _near_minimum(layers, config.min_feature_mm),
         _satin(layers),

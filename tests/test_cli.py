@@ -206,13 +206,23 @@ def test_the_fabric_is_shown_with_the_design_and_its_stabilizer(capsys, tmp_path
 
 
 def test_a_lost_detail_comes_with_the_width_to_try(capsys, tmp_path):
-    # On a sleeve the logo's white ring is under 1 mm wide and merges away.
-    code = main([str(LOGO), "--placement", "sleeve", "-o", str(tmp_path / "out.svg")])
+    # At 50 mm three crumbs of the text are too small to stitch.
+    text = FIXTURES / "text.png"
+    code = main([str(text), "--width", "50", "-o", str(tmp_path / "out.svg")])
 
     printed = capsys.readouterr().out
     assert code == 0
     assert "details_lost (warning):" in printed
-    assert "Try --width 84." in printed
+    assert "Try --width 81." in printed
+
+
+def test_on_a_sleeve_the_logos_thin_white_ring_is_kept_as_a_line(capsys, tmp_path):
+    # Under 1 mm wide, with navy on both sides: a line drawn on the navy, not lost.
+    code = main([str(LOGO), "--placement", "sleeve", "-o", str(tmp_path / "out.svg")])
+
+    printed = capsys.readouterr().out
+    assert code == 0
+    assert "details_lost" not in printed
 
 
 def test_an_unknown_fabric_is_refused(capsys):

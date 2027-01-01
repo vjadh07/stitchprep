@@ -78,3 +78,23 @@ The photo's extra cuts are its 16 untrimmed jumps from the fill underlay. The PE
 all 16 (every jump after the first is written with the trim bit). The DST cuts the 6 that
 need 3 or more jump records, on a machine that cuts after 3 jumps. The PES thread colors
 were the planned ones on all five.
+
+### M9: lines drawn on a color kept
+
+2026-12-31, same setup. Thin shapes drawn on one color are now sewn as running stitches
+on top of it instead of merging into it. Counts from Ink/Stitch's CSV export at 90 mm.
+
+| Design | Ink/Stitch stitches | Report estimate | Off by | Ink/Stitch trims | Report trims | Color changes |
+| ------ | ------------------- | --------------- | ------ | ---------------- | ------------ | ------------- |
+| logo | 8490 | 8575 | +1.0% | 2 | 2 | 3 |
+| lineart | 1001 | 1097 | +9.6% | 4 | 4 | 0 |
+| text | 1379 | 1254 | -9.1% | 38 | 38 | 1 |
+| gradient | 9666 | 9645 | -0.2% | 0 | 0 | 5 |
+| photo | 12383 | 11844 | -4.4% | 46 | 46 | 8 |
+
+Only the photo changed at 90 mm. It keeps 47 highlight lines (reflections on the pot, the
+saucer's rim, streaks on the table), for 34 more trims, and three of its colors get a
+second block at the end so their lines are sewn over colors that come later. Its DST and
+PES still have the untrimmed underlay jumps found on 2026-12-29 (DST 6, PES 14 extra
+cuts). The logo keeps its thin white ring as a line on the navy below 80 mm wide, where it
+used to merge away.

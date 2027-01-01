@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 from shapely.geometry import LineString, MultiLineString, Polygon, box
 
@@ -35,6 +37,62 @@ def test_colors_with_the_biggest_fills_go_first_and_lines_only_colors_last():
     ordered = order_shapes((lines, small, big), CONFIG)
 
     assert [layer.color for layer in ordered] == [NAVY, GOLD, BLACK]
+
+
+def over(shape: Shape, color) -> Shape:
+    return replace(shape, over=color)
+
+
+def test_a_color_with_lines_drawn_over_another_color_is_sewn_after_it():
+    # Black has the bigger fill, but its cord is drawn over the navy jacket.
+    black = StitchLayer(
+        BLACK, (fill(box(0, 40, 30, 80)), over(running([(5, 10), (25, 10)]), NAVY))
+    )
+    navy = StitchLayer(NAVY, (fill(box(0, 0, 30, 30)),))
+
+    ordered = order_shapes((black, navy), CONFIG)
+
+    assert [layer.color for layer in ordered] == [NAVY, BLACK]
+
+
+def test_lines_drawn_both_ways_sew_the_buried_ones_again_at_the_end():
+    # Black goes first (bigger fill), so its cord on navy moves to a last black block.
+    cord = over(running([(5, 10), (25, 10)]), NAVY)
+    black = StitchLayer(BLACK, (fill(box(0, 40, 30, 80)), cord))
+    navy = StitchLayer(
+        NAVY, (fill(box(0, 0, 30, 30)), over(running([(5, 50), (25, 50)]), BLACK))
+    )
+
+    ordered = order_shapes((black, navy), CONFIG)
+
+    assert [layer.color for layer in ordered] == [BLACK, NAVY, BLACK]
+    assert [shape.stitch for shape in ordered[0].shapes] == [StitchType.FILL]
+    assert [shape.over for shape in ordered[2].shapes] == [NAVY]
+
+
+def test_a_color_no_one_waits_for_is_not_moved_ahead_to_break_a_loop():
+    # Black and navy have lines on each other. Red only has a short line on navy, so
+    # sewing red first would bury its line and still leave the loop.
+    black = StitchLayer(
+        BLACK, (fill(box(0, 40, 30, 80)), over(running([(5, 10), (25, 10)]), NAVY))
+    )
+    navy = StitchLayer(
+        NAVY, (fill(box(0, 0, 30, 30)), over(running([(5, 50), (25, 50)]), BLACK))
+    )
+    red = StitchLayer((200, 30, 30), (over(running([(5, 20), (8, 20)]), NAVY),))
+
+    ordered = order_shapes((black, navy, red), CONFIG)
+
+    assert [layer.color for layer in ordered] == [BLACK, NAVY, (200, 30, 30), BLACK]
+
+
+def test_a_line_over_a_color_not_in_the_design_changes_nothing():
+    lines = StitchLayer(BLACK, (over(running([(0, 40), (30, 40)]), GOLD),))
+    big = StitchLayer(NAVY, (fill(box(0, 0, 30, 30)),))
+
+    ordered = order_shapes((lines, big), CONFIG)
+
+    assert [layer.color for layer in ordered] == [NAVY, BLACK]
 
 
 def test_the_largest_shape_in_a_color_goes_first():

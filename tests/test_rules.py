@@ -155,6 +155,55 @@ def test_sliver_between_two_colors_merges_into_the_one_it_borders_most():
     assert change.merged_into == NAVY
 
 
+BLACK = (22, 23, 25)
+
+
+def _cord_on_a_jacket():
+    # A 0.8 mm black line drawn across a blue area, like a drawcord on a jacket.
+    cord = box(15, 24.6, 35, 25.4)
+    jacket = box(10, 10, 40, 40).difference(cord)
+    return run((NAVY, [jacket]), (BLACK, [cord]))
+
+
+def test_line_drawn_on_one_color_is_a_running_stitch_sewn_over_it():
+    layers, changes = _cord_on_a_jacket()
+
+    black = next(layer for layer in layers if layer.color == BLACK)
+    [cord] = black.shapes
+    assert cord.stitch is StitchType.RUNNING
+    assert 19.0 < cord.centerline.length <= 20.5
+    assert cord.over == NAVY
+    assert changes == ()
+
+
+def test_the_color_under_a_drawn_line_fills_the_gap_under_it():
+    layers, _ = _cord_on_a_jacket()
+
+    navy = next(layer for layer in layers if layer.color == NAVY)
+    [jacket] = navy.shapes
+    assert jacket.area.area == pytest.approx(900.0, abs=0.01)
+    assert len(jacket.area.interiors) == 0
+
+
+def test_a_line_close_in_color_to_the_one_under_it_is_shading_and_merges():
+    shade = (40, 55, 95)  # a little lighter than navy, like a band of shading
+    band = box(15, 24.6, 35, 25.4)
+    jacket = box(10, 10, 40, 40).difference(band)
+
+    layers, changes = run((NAVY, [jacket]), (shade, [band]))
+
+    assert [layer.color for layer in layers] == [NAVY]
+    [change] = changes
+    assert change.reason == "too thin"
+    assert change.merged_into == NAVY
+
+
+def test_a_line_on_fabric_is_sewn_over_nothing():
+    shape = only_shape(run((NAVY, [box(10, 10, 40, 10.4)]))[0])
+
+    assert shape.over is None
+
+
 def test_sliver_only_touching_other_slivers_follows_them_into_a_fill():
     navy = box(10, 10, 30, 20)
     first = box(10, 20, 30, 20.3)
