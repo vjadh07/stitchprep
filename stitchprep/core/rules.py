@@ -1,5 +1,9 @@
 """Rules engine: decide how every traced shape gets stitched.
 
+0. A mostly thin shape (see 2) with parts at least running_max_width_mm wide is split
+   into those wide parts and the lines hanging off them, and each piece goes through
+   the rules on its own: a beanie with a face outline and a zip joined to it. Narrower
+   wide spots, like the joints of letters right at the limit, stay with their line.
 1. Fill test (from the spec): shrink each shape by fill_inset_mm and grow it back.
    If at least half of the shape survives, it is a fill. Hairlines that hang off it
    onto fabric (under half the fill limit, so 0.5 mm wide by default) are split off
@@ -12,7 +16,8 @@
    - at least running_max_width_mm wide: a fill anyway (only with a large inset).
    - mostly bordered by one other color it stands out from: a line drawn on that
      color, like a drawcord on a jacket. It is a running stitch sewn over that color's
-     fill.
+     fill. A sliver thinner than the line along its edge, where the art blurs, counts
+     as the color the sliver merges into.
    - mostly bordered by other stitched shapes of several colors: a sliver between
      colors, too thin.
    - otherwise it is a line on fabric: a running stitch along its centerline.
@@ -164,23 +169,22 @@ class _Plan:
     fill: Polygon | None  # area to fill (a fill shape minus its running lines)
     lines: tuple[_Piece, ...]  # parts stitched as running stitches
     between_colors: bool = False  # for a thin shape: mostly bordered by other colors
+    thin: _Piece | None = None  # for a thin shape: it, measured by its thin part
 
 
 class _Neighbors:
     """Every traced shape plus the fabric around them, indexed for finding what
     touches what. Everything is grown by TOUCH_MM once up front, so borders can be
-    measured without rounding gaps."""
+    measured without rounding gaps. lab holds each thread color in LAB, by layer."""
 
     def __init__(
         self,
         polygons: list[Polygon],
-        owners: list[int],
         colors: list[RGB],
         canvas_mm: tuple[float, float],
         config: Config,
     ) -> None:
         self.polygons = np.array(polygons, dtype=object)
-        self.owners = owners
         self.lab = rgb2lab(np.array([colors], dtype=np.uint8))[0] if colors else np.empty((0, 3))
         self.grown = shapely.buffer(self.polygons, TOUCH_MM, join_style="mitre")
         self.tree = shapely.STRtree(self.polygons)
@@ -206,21 +210,6 @@ class _Neighbors:
         exposed = sum(_covered(outline, self.fabric[hits]))
         return max(0.0, 1.0 - exposed / outline.length)
 
-    def drawn_on(self, shape: Polygon, own: int) -> bool:
-        """True if the shape is a line drawn on one other color: that color borders most
-        of its outline and it stands out from it. own is the shape's color."""
-        others = [j for j in self.touching(shape, skip=-1) if self.owners[j] != own]
-        by_color: dict[int, float] = defaultdict(float)
-        for j, length in zip(others, _covered(shape.boundary, self.grown[others])):
-            by_color[self.owners[j]] += length
-        if not by_color:
-            return False
-        under = max(sorted(by_color), key=by_color.__getitem__)
-        if by_color[under] < ONE_COLOR_SHARE * shape.boundary.length:
-            return False
-        contrast = float(np.linalg.norm(self.lab[own] - self.lab[under]))
-        return contrast >= DRAWN_LINE_MIN_DELTA_E
-
 
 def _fabric(polygons: np.ndarray, canvas_mm: tuple[float, float], config: Config) -> np.ndarray:
     """Unstitched areas inside the canvas that are big enough to see."""
@@ -233,13 +222,24 @@ def apply_rules(
     layers: tuple[ColorLayer, ...], canvas_mm: tuple[float, float], config: Config
 ) -> tuple[tuple[StitchLayer, ...], tuple[Change, ...]]:
     """Classify every shape. canvas_mm is the design's (width, height)."""
-    owners = [index for index, layer in enumerate(layers) for _ in layer.shapes]
-    pieces = [_measure(shape) for layer in layers for shape in layer.shapes]
+    split = [
+        (index, piece)
+        for index, layer in enumerate(layers)
+        for shape in layer.shapes
+        for piece in _split_wide_parts(_measure(shape), config)
+    ]
+    owners = [index for index, _ in split]
+    pieces = [piece for _, piece in split]
     colors = [layer.color for layer in layers]
     polygons = [piece.polygon for piece in pieces]
-    neighbors = _Neighbors(polygons, owners, colors, canvas_mm, config)
+    neighbors = _Neighbors(polygons, colors, canvas_mm, config)
     borders = [neighbors.shared_borders(i) for i in range(len(pieces))]
-    plans = [_plan(piece, owner, neighbors, config) for piece, owner in zip(pieces, owners)]
+    plans = [_plan(piece, neighbors, config) for piece in pieces]
+    # Slivers first, then lines drawn on a color: a blurred edge along a line is a
+    # sliver thinner than the line, and counts as the color it merges into.
+    first = _merge_targets(plans, borders)
+    drawn = _Drawn(pieces, owners, plans, borders, first, neighbors.lab)
+    plans = [drawn.replan(i, plan) for i, plan in enumerate(plans)]
     targets = _merge_targets(plans, borders)
 
     stitch_layers = _build_layers(layers, owners, pieces, plans, targets, config)
@@ -308,7 +308,27 @@ def _covered(line, grown_others: np.ndarray) -> list[float]:
     return [float(length) for length in shapely.length(shapely.intersection(line, grown_others))]
 
 
-def _plan(piece: _Piece, owner: int, neighbors: _Neighbors, config: Config) -> _Plan:
+def _split_wide_parts(piece: _Piece, config: Config) -> list[_Piece]:
+    """A mostly thin shape with parts wide enough to fill, as those parts and the lines
+    hanging off them. Any other shape comes back whole. Bits of the rest too short to
+    be a line (corners the fill test rounds off) stay with the wide parts."""
+    if piece.width < config.running_max_width_mm:
+        return [piece]
+    cores = _cores(piece, config)
+    if not cores or sum(core.area for core in cores) >= CORE_MIN_SHARE * piece.polygon.area:
+        return [piece]
+    wide = [core for core in cores if measure_width(core) >= config.running_max_width_mm]
+    if not wide:
+        return [piece]
+    lines, bits = [], []
+    for part in polygons_in(piece.polygon.difference(shapely.union_all(wide))):
+        is_line = part.area >= NOISE_AREA_MM2 and measure_length(part) >= config.min_feature_mm
+        (lines if is_line else bits).append(part)
+    body = polygons_in(shapely.union_all([*wide, *bits]))
+    return [_measure(part) for part in (*body, *lines) if part.area >= NOISE_AREA_MM2]
+
+
+def _plan(piece: _Piece, neighbors: _Neighbors, config: Config) -> _Plan:
     cores = _cores(piece, config)
     core_area = sum(core.area for core in cores)
     if cores and core_area >= CORE_MIN_SHARE * piece.polygon.area:
@@ -320,14 +340,54 @@ def _plan(piece: _Piece, owner: int, neighbors: _Neighbors, config: Config) -> _
 
     thin = _Piece(piece.polygon, _thin_width(piece, cores), piece.length)
     between_colors = neighbors.away_from_fabric(piece.polygon) >= WEDGED_SHARE
-    drawn_on = between_colors and neighbors.drawn_on(piece.polygon, owner)
-    kind = _classify_thin(thin, between_colors, config, drawn_on)
+    kind = _classify_thin(thin, between_colors, config)
     if kind is _Kind.RUNNING:
         return _Plan(kind, None, (thin,))
-    if kind is _Kind.DRAWN_ON:
-        return _Plan(kind, None, (thin,), between_colors)
     fill = piece.polygon if kind is _Kind.FILL else None
-    return _Plan(kind, fill, (), between_colors)
+    return _Plan(kind, fill, (), between_colors, thin)
+
+
+@dataclass(frozen=True)
+class _Drawn:
+    """Finds the thin shapes between colors that are lines drawn on one color, once the
+    slivers know where they go (first)."""
+
+    pieces: list[_Piece]
+    owners: list[int]
+    plans: list[_Plan]
+    borders: list[dict[int, float]]
+    first: dict[int, int]
+    lab: np.ndarray
+
+    def replan(self, index: int, plan: _Plan) -> _Plan:
+        if plan.kind is not _Kind.TOO_THIN or self._under(index) is None:
+            return plan
+        return _Plan(_Kind.DRAWN_ON, None, (plan.thin,), plan.between_colors, plan.thin)
+
+    def _under(self, index: int) -> int | None:
+        """The color the shape is drawn on, if one other color it stands out from
+        borders most of its outline."""
+        own = self.owners[index]
+        by_color: dict[int, float] = defaultdict(float)
+        for j, length in self.borders[index].items():
+            by_color[self._seen_as(j, index)] += length
+        by_color.pop(own, None)
+        if not by_color:
+            return None
+        under = max(sorted(by_color), key=by_color.__getitem__)
+        outline = self.pieces[index].polygon.boundary.length
+        if by_color[under] < ONE_COLOR_SHARE * outline:
+            return None
+        contrast = float(np.linalg.norm(self.lab[own] - self.lab[under]))
+        return under if contrast >= DRAWN_LINE_MIN_DELTA_E else None
+
+    def _seen_as(self, neighbor: int, index: int) -> int:
+        """A neighbor's color, or for a sliver thinner than the shape, the color the
+        sliver merges into."""
+        is_sliver = self.plans[neighbor].kind in _DROPPED and neighbor in self.first
+        if is_sliver and self.pieces[neighbor].width < self.pieces[index].width:
+            return self.owners[self.first[neighbor]]
+        return self.owners[neighbor]
 
 
 def _cores(piece: _Piece, config: Config) -> list[Polygon]:
@@ -367,15 +427,13 @@ def _hairlines(piece: _Piece, neighbors: _Neighbors, config: Config) -> list[_Pi
     return lines
 
 
-def _classify_thin(
-    piece: _Piece, between_colors: bool, config: Config, drawn_on: bool = False
-) -> _Kind:
+def _classify_thin(piece: _Piece, between_colors: bool, config: Config) -> _Kind:
     if piece.length < config.min_feature_mm:
         return _Kind.TOO_SMALL
     if piece.width >= config.running_max_width_mm:
         return _Kind.FILL
     if between_colors:
-        return _Kind.DRAWN_ON if drawn_on else _Kind.TOO_THIN
+        return _Kind.TOO_THIN
     return _Kind.RUNNING
 
 

@@ -98,3 +98,20 @@ second block at the end so their lines are sewn over colors that come later. Its
 PES still have the untrimmed underlay jumps found on 2026-12-29 (DST 6, PES 14 extra
 cuts). The logo keeps its thin white ring as a line on the navy below 80 mm wide, where it
 used to merge away.
+
+### M9: wide parts of thin shapes, and blurred edges
+
+2027-01-01, same setup. A mostly thin shape now keeps its wide parts as fills (the
+skier's beanie), and a blurred band along a drawn line counts as the color under the line
+(the skier's drawcords). Counts from Ink/Stitch's CSV export at 90 mm.
+
+| Design | Ink/Stitch stitches | Report estimate | Off by | Ink/Stitch trims | Report trims | Color changes |
+| ------ | ------------------- | --------------- | ------ | ---------------- | ------------ | ------------- |
+| logo | 8490 | 8575 | +1.0% | 2 | 2 | 3 |
+| lineart | 1001 | 1097 | +9.6% | 4 | 4 | 0 |
+| text | 1379 | 1254 | -9.1% | 38 | 38 | 1 |
+| gradient | 9666 | 9645 | -0.2% | 0 | 0 | 5 |
+| photo | 12820 | 12207 | -4.8% | 59 | 59 | 9 |
+
+Again only the photo changed: 61 lines drawn on a color (was 47), 24 fills (was 21), and
+four of its six colors get a second block at the end.

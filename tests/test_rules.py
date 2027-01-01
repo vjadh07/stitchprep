@@ -115,6 +115,39 @@ def test_mostly_thin_shape_with_a_wider_joint_is_one_running_stitch():
     assert shape.width_mm < 1.0
 
 
+def _beanie_with_a_zip():
+    # A 2.5 mm tall band with a 0.8 mm line 40 mm long hanging off it: mostly thin, so
+    # the fill test fails for the whole shape, but the band alone is wide enough to fill.
+    band, zip_line = box(12, 10, 20, 12.5), box(15.6, 12.5, 16.4, 52.5)
+    return band, unary_union([band, zip_line])
+
+
+def test_wide_part_of_a_mostly_thin_shape_fills_and_its_line_runs_over_the_color_under_it():
+    band, beanie = _beanie_with_a_zip()
+    jacket = box(0, 0, 40, 60).difference(beanie)
+
+    layers, changes = run((NAVY, [jacket]), (BLACK, [beanie]))
+
+    black = next(layer for layer in layers if layer.color == BLACK)
+    fills = [s for s in black.shapes if s.stitch is StitchType.FILL]
+    lines = [s for s in black.shapes if s.stitch is StitchType.RUNNING]
+    assert len(fills) == 1 and fills[0].area.area == pytest.approx(band.area, rel=0.05)
+    assert len(lines) == 1 and 38.0 < lines[0].centerline.length <= 41.0
+    assert lines[0].over == NAVY
+    assert changes == ()
+
+
+def test_wide_part_of_a_mostly_thin_shape_on_fabric_fills_and_its_line_runs():
+    band, beanie = _beanie_with_a_zip()
+
+    layers, changes = run((BLACK, [beanie]))
+
+    shapes = all_shapes(layers)
+    assert sorted(shape.stitch.value for shape in shapes) == ["fill", "running"]
+    assert all(shape.over is None for shape in shapes)
+    assert changes == ()
+
+
 def test_tiny_dot_on_fabric_is_removed_and_reported():
     layers, changes = run((NAVY, [box(10, 10, 30, 30)]), (ORANGE, [box(40, 40, 40.8, 40.8)]))
 
@@ -183,6 +216,20 @@ def test_the_color_under_a_drawn_line_fills_the_gap_under_it():
     [jacket] = navy.shapes
     assert jacket.area.area == pytest.approx(900.0, abs=0.01)
     assert len(jacket.area.interiors) == 0
+
+
+def test_a_drawn_line_with_a_blurred_edge_still_counts_as_drawn_on_one_color():
+    # Art edges blur: a 0.25 mm band of a third color runs along both sides of the cord.
+    gray = (41, 42, 44)
+    cord = box(15, 24.6, 35, 25.4)
+    edges = [box(15, 24.35, 35, 24.6), box(15, 25.4, 35, 25.65)]
+    jacket = box(10, 10, 40, 40).difference(unary_union([cord, *edges]))
+
+    layers, changes = run((NAVY, [jacket]), (BLACK, [cord]), (gray, edges))
+
+    black = next(layer for layer in layers if layer.color == BLACK)
+    assert [shape.over for shape in black.shapes] == [NAVY]
+    assert [(change.color, change.merged_into) for change in changes] == [(gray, NAVY)] * 2
 
 
 def test_a_line_close_in_color_to_the_one_under_it_is_shading_and_merges():

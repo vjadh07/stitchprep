@@ -29,32 +29,32 @@ GOLDEN_COLORS = {
     "photo.jpg": 6,
 }
 # Color blocks in stitch order. The photo's highlights are lines drawn on colors sewn
-# after them, so three colors get a second block at the end.
+# after them, so four colors get a second block at the end.
 GOLDEN_BLOCKS = {
     "logo.png": 4,
     "lineart.png": 1,
     "text.png": 2,
     "gradient.png": 6,
-    "photo.jpg": 9,
+    "photo.jpg": 10,
 }
 GOLDEN_STITCH_TYPES = {  # (fill, running stitch)
     "logo.png": (9, 0),
     "lineart.png": (1, 5),
     "text.png": (6, 47),
     "gradient.png": (6, 0),
-    "photo.jpg": (21, 47),
+    "photo.jpg": (24, 61),
 }
 LOGO_SHAPES_PER_COLOR = [3, 3, 1, 2]
 
 # What Ink/Stitch 3.3.0 made of each output (stitches, trims), read from its CSV export
-# on 2026-12-17, the photo again on 2026-12-31 once lines drawn on a color were kept
+# on 2026-12-17, the photo again on 2027-01-01 once lines drawn on a color were kept
 # (docs/stitch-tests.md). The estimate must stay within 10% of these.
 INKSTITCH_COUNTS = {
     "logo.png": (8490, 2),
     "lineart.png": (1001, 4),
     "text.png": (1379, 38),
     "gradient.png": (9666, 0),
-    "photo.jpg": (12383, 46),
+    "photo.jpg": (12820, 59),
 }
 WHITE = (255, 255, 255)
 NAVY = (29, 43, 83)
@@ -249,12 +249,16 @@ def test_every_svg_path_carries_its_ink_stitch_method(results, name):
     root = ET.fromstring(results[name].svg.encode())
     fills, runs = _stitch_counts(results[name])
 
-    methods = Counter(
-        path.get(f"{INKSTITCH}fill_method") or path.get(f"{INKSTITCH}stroke_method")
-        for path in root.iter(f"{SVG}path")
-    )
+    # A fill that snapping to the 0.01 mm grid cuts at a hair-thin neck is written as
+    # parts (shape-1-2-1, shape-1-2-2), so count shapes, not paths.
+    methods = {}
+    for path in root.iter(f"{SVG}path"):
+        shape_id = "-".join(path.get("id").split("-")[:3])
+        methods[shape_id] = path.get(f"{INKSTITCH}fill_method") or path.get(
+            f"{INKSTITCH}stroke_method"
+        )
 
-    assert methods == Counter({"tatami_fill": fills, "running_stitch": runs})
+    assert Counter(methods.values()) == Counter({"tatami_fill": fills, "running_stitch": runs})
 
 
 @pytest.mark.parametrize("name", GOLDEN_COLORS)
