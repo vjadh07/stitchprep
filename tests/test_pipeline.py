@@ -42,19 +42,20 @@ GOLDEN_STITCH_TYPES = {  # (fill, running stitch)
     "lineart.png": (1, 5),
     "text.png": (6, 47),
     "gradient.png": (6, 0),
-    "photo.jpg": (24, 61),
+    "photo.jpg": (25, 57),
 }
 LOGO_SHAPES_PER_COLOR = [3, 3, 1, 2]
 
 # What Ink/Stitch 3.3.0 made of each output (stitches, trims), read from its CSV export
 # on 2026-12-17, the photo again on 2027-01-01 once lines drawn on a color were kept
-# (docs/stitch-tests.md). The estimate must stay within 10% of these.
+# and holes holding only details were filled (docs/stitch-tests.md). The estimate
+# must stay within 10% of these.
 INKSTITCH_COUNTS = {
     "logo.png": (8490, 2),
     "lineart.png": (1001, 4),
     "text.png": (1379, 38),
     "gradient.png": (9666, 0),
-    "photo.jpg": (12820, 59),
+    "photo.jpg": (12582, 56),
 }
 WHITE = (255, 255, 255)
 NAVY = (29, 43, 83)

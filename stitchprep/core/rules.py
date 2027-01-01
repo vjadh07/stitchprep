@@ -1,16 +1,23 @@
 """Rules engine: decide how every traced shape gets stitched.
 
-0. A mostly thin shape (see 2) with parts at least running_max_width_mm wide is split
+0. Details drawn on a shape sit in holes in it, since the art is traced one color at
+   a time. A hole is filled back in when only details that would not fill on their own
+   sit in it, with no gap of fabric min_feature_mm wide or wider left around them, and
+   the shape is then a fill (see 1 and 2): a black beanie with gray letters drawn on it
+   is black left in thin strips around the letters. The details are then lines drawn
+   on it (see 3). Holes with fabric showing stay open, and so do empty ones, like the
+   inside of a small letter o.
+1. A mostly thin shape (see 3) with parts at least running_max_width_mm wide is split
    into those wide parts and the lines hanging off them, and each piece goes through
    the rules on its own: a beanie with a face outline and a zip joined to it. Narrower
    wide spots, like the joints of letters right at the limit, stay with their line.
-1. Fill test (from the spec): shrink each shape by fill_inset_mm and grow it back.
+2. Fill test (from the spec): shrink each shape by fill_inset_mm and grow it back.
    If at least half of the shape survives, it is a fill. Hairlines that hang off it
    onto fabric (under half the fill limit, so 0.5 mm wide by default) are split off
    as running stitches. Everything else stays in the fill: corner tips, pixel steps,
    and strokes that just get a little narrower, like the curves and crossbars of
    letters right at the limit.
-2. Any other shape is mostly thin (a few wider spots, like letter joints, do not
+3. Any other shape is mostly thin (a few wider spots, like letter joints, do not
    change that) and is classified as one piece by the width of its thin part:
    - smaller than min_feature_mm in every direction: too small to stitch.
    - at least running_max_width_mm wide: a fill anyway (only with a large inset).
@@ -21,11 +28,11 @@
    - mostly bordered by other stitched shapes of several colors: a sliver between
      colors, too thin.
    - otherwise it is a line on fabric: a running stitch along its centerline.
-3. Shapes that are too small or too thin merge into the fill they share the most
+4. Shapes that are too small or too thin merge into the fill they share the most
    border with, so no fabric shows through. With no fill next to them, they are removed.
    A line drawn on a color merges its area into that color's fill the same way, so the
    fill runs on under the line.
-4. Long fills up to satin_max_width_mm wide are flagged as satin candidates.
+5. Long fills up to satin_max_width_mm wide are flagged as satin candidates.
 
 scale_to_keep says how much bigger the design must be for a dropped shape to be
 stitched, by the same tests, so the report can suggest a width that keeps it.
@@ -44,7 +51,7 @@ from typing import TYPE_CHECKING, Literal
 import numpy as np
 import shapely
 from shapely import affinity
-from shapely.geometry import MultiLineString, Polygon, box
+from shapely.geometry import MultiLineString, MultiPolygon, Polygon, box
 from skimage.color import rgb2lab
 
 from stitchprep.core.centerline import centerline
@@ -175,20 +182,25 @@ class _Plan:
 class _Neighbors:
     """Every traced shape plus the fabric around them, indexed for finding what
     touches what. Everything is grown by TOUCH_MM once up front, so borders can be
-    measured without rounding gaps. lab holds each thread color in LAB, by layer."""
+    measured without rounding gaps. lab holds each thread color in LAB, by layer.
+
+    Borders are measured on the outlines as traced, so a detail in a filled hole still
+    borders what it really touches. Fabric is what the stitched shapes (covered, with
+    their filled holes) leave open."""
 
     def __init__(
         self,
-        polygons: list[Polygon],
+        outlines: list[Polygon],
+        covered: list[Polygon],
         colors: list[RGB],
         canvas_mm: tuple[float, float],
         config: Config,
     ) -> None:
-        self.polygons = np.array(polygons, dtype=object)
+        self.polygons = np.array(outlines, dtype=object)
         self.lab = rgb2lab(np.array([colors], dtype=np.uint8))[0] if colors else np.empty((0, 3))
         self.grown = shapely.buffer(self.polygons, TOUCH_MM, join_style="mitre")
         self.tree = shapely.STRtree(self.polygons)
-        fabric = _fabric(self.polygons, canvas_mm, config)
+        fabric = _fabric(np.array(covered, dtype=object), canvas_mm, config)
         self.fabric = shapely.buffer(fabric, TOUCH_MM, join_style="mitre")
         self.fabric_tree = shapely.STRtree(self.fabric)
 
@@ -222,23 +234,19 @@ def apply_rules(
     layers: tuple[ColorLayer, ...], canvas_mm: tuple[float, float], config: Config
 ) -> tuple[tuple[StitchLayer, ...], tuple[Change, ...]]:
     """Classify every shape. canvas_mm is the design's (width, height)."""
-    split = [
-        (index, piece)
-        for index, layer in enumerate(layers)
-        for shape in layer.shapes
-        for piece in _split_wide_parts(_measure(shape), config)
-    ]
-    owners = [index for index, _ in split]
-    pieces = [piece for _, piece in split]
+    split = _traced_pieces(layers, config)
+    owners = [index for index, _, _ in split]
+    pieces = [piece for _, piece, _ in split]
+    outlines = [outline for _, _, outline in split]
     colors = [layer.color for layer in layers]
-    polygons = [piece.polygon for piece in pieces]
-    neighbors = _Neighbors(polygons, colors, canvas_mm, config)
+    covered = [piece.polygon for piece in pieces]
+    neighbors = _Neighbors(outlines, covered, colors, canvas_mm, config)
     borders = [neighbors.shared_borders(i) for i in range(len(pieces))]
     plans = [_plan(piece, neighbors, config) for piece in pieces]
     # Slivers first, then lines drawn on a color: a blurred edge along a line is a
     # sliver thinner than the line, and counts as the color it merges into.
     first = _merge_targets(plans, borders)
-    drawn = _Drawn(pieces, owners, plans, borders, first, neighbors.lab)
+    drawn = _Drawn(pieces, outlines, owners, plans, borders, first, neighbors.lab)
     plans = [drawn.replan(i, plan) for i, plan in enumerate(plans)]
     targets = _merge_targets(plans, borders)
 
@@ -308,6 +316,80 @@ def _covered(line, grown_others: np.ndarray) -> list[float]:
     return [float(length) for length in shapely.length(shapely.intersection(line, grown_others))]
 
 
+def _traced_pieces(
+    layers: tuple[ColorLayer, ...], config: Config
+) -> list[tuple[int, _Piece, Polygon]]:
+    """Every piece the rules judge, as (layer index, piece, outline): each traced shape
+    with its holes of details filled in (rule 0), split into its wide parts and their
+    lines (rule 1). The outline is the piece as traced, without the filled holes."""
+    traced = [(index, shape) for index, layer in enumerate(layers) for shape in layer.shapes]
+    details = _Details([shape for _, shape in traced], config)
+    split = []
+    for k, (index, shape) in enumerate(traced):
+        filled = details.filled(k)
+        for piece in _split_wide_parts(_measure(filled), config):
+            outline = piece.polygon if filled is shape else _as_traced(piece.polygon, shape)
+            split.append((index, piece, outline))
+    return split
+
+
+def _as_traced(piece: Polygon, shape: Polygon) -> MultiPolygon:
+    """The part of a piece of a filled shape that was traced, without stray lines or
+    points where the two only touch, so it always has an outline to measure."""
+    return MultiPolygon(polygons_in(piece.intersection(shape)))
+
+
+class _Details:
+    """Finds the holes in traced shapes that only hold details drawn on the shape
+    (rule 0). A shape in a hole is judged with its own holes filled, so a band with
+    letters in it is a fill, not a detail, in the hole of the jacket around it."""
+
+    def __init__(self, shapes: list[Polygon], config: Config) -> None:
+        self.shapes = shapes
+        self.config = config
+        self.tree = shapely.STRtree(shapes)
+        self._filled: dict[int, Polygon] = {}
+        self._is_detail: dict[int, bool] = {}
+
+    def filled(self, index: int) -> Polygon:
+        """Shape `index` with its holes of details filled in, if that makes it a fill."""
+        if index not in self._filled:
+            self._filled[index] = self._fill_holes(self.shapes[index])
+        return self._filled[index]
+
+    def _fill_holes(self, shape: Polygon) -> Polygon:
+        open_rings = [ring for ring in shape.interiors if not self._only_details(Polygon(ring))]
+        if len(open_rings) == len(shape.interiors):
+            return shape
+        filled = Polygon(shape.exterior, open_rings)
+        return filled if _is_fill(_measure(filled), self.config) else shape
+
+    def _only_details(self, hole: Polygon) -> bool:
+        inside = [int(j) for j in self.tree.query(hole, predicate="covers")]
+        if not inside or not all(self._detail(j) for j in inside):
+            return False
+        gaps = hole.difference(shapely.union_all([self.shapes[j] for j in inside]))
+        return all(
+            measure_width(gap) < self.config.min_feature_mm
+            for gap in polygons_in(gaps)
+            if gap.area >= NOISE_AREA_MM2
+        )
+
+    def _detail(self, index: int) -> bool:
+        if index not in self._is_detail:
+            self._is_detail[index] = not _is_fill(_measure(self.filled(index)), self.config)
+        return self._is_detail[index]
+
+
+def _is_fill(piece: _Piece, config: Config) -> bool:
+    """Passes the fill test, or has parts wide enough to fill on their own (rule 1)."""
+    cores = _cores(piece, config)
+    if cores and sum(core.area for core in cores) >= CORE_MIN_SHARE * piece.polygon.area:
+        return True
+    wide = config.running_max_width_mm
+    return piece.width >= wide and any(measure_width(core) >= wide for core in cores)
+
+
 def _split_wide_parts(piece: _Piece, config: Config) -> list[_Piece]:
     """A mostly thin shape with parts wide enough to fill, as those parts and the lines
     hanging off them. Any other shape comes back whole. Bits of the rest too short to
@@ -350,9 +432,10 @@ def _plan(piece: _Piece, neighbors: _Neighbors, config: Config) -> _Plan:
 @dataclass(frozen=True)
 class _Drawn:
     """Finds the thin shapes between colors that are lines drawn on one color, once the
-    slivers know where they go (first)."""
+    slivers know where they go (first). Shares of border are of the traced outline."""
 
     pieces: list[_Piece]
+    outlines: list[Polygon]
     owners: list[int]
     plans: list[_Plan]
     borders: list[dict[int, float]]
@@ -375,7 +458,7 @@ class _Drawn:
         if not by_color:
             return None
         under = max(sorted(by_color), key=by_color.__getitem__)
-        outline = self.pieces[index].polygon.boundary.length
+        outline = self.outlines[index].boundary.length
         if by_color[under] < ONE_COLOR_SHARE * outline:
             return None
         contrast = float(np.linalg.norm(self.lab[own] - self.lab[under]))

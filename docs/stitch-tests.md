@@ -115,3 +115,22 @@ skier's beanie), and a blurred band along a drawn line counts as the color under
 
 Again only the photo changed: 61 lines drawn on a color (was 47), 24 fills (was 21), and
 four of its six colors get a second block at the end.
+
+### M9: holes of details filled
+
+2027-01-01, same setup. A shape's holes are filled back in when only details too thin to
+fill sit in them and the shape then fills (the skier's beanie with its letters). Counts
+from Ink/Stitch's CSV export at 90 mm.
+
+| Design | Ink/Stitch stitches | Report estimate | Off by | Ink/Stitch trims | Report trims | Color changes |
+| ------ | ------------------- | --------------- | ------ | ---------------- | ------------ | ------------- |
+| logo | 8490 | 8575 | +1.0% | 2 | 2 | 3 |
+| lineart | 1001 | 1097 | +9.6% | 4 | 4 | 0 |
+| text | 1379 | 1254 | -9.1% | 38 | 38 | 1 |
+| gradient | 9666 | 9645 | -0.2% | 0 | 0 | 5 |
+| photo | 12582 | 12025 | -4.4% | 56 | 56 | 9 |
+
+Only the photo changed (the other four SVGs are the same as the last build, byte for
+byte): 25 fills (was 24) and 57 lines (was 61), 3 fewer trims. Its DST and PES read back
+with the same 12582 needle points and 9 color changes as the plan. The extra cuts before
+its untrimmed underlay jumps are the known difference from M9 build 2 (DST 5, PES 15).

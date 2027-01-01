@@ -148,6 +148,52 @@ def test_wide_part_of_a_mostly_thin_shape_on_fabric_fills_and_its_line_runs():
     assert changes == ()
 
 
+LETTERS = (93, 98, 101)  # the gray of the letters on Viraj's skier's beanie
+
+
+def _band_with_letters():
+    # A 2.6 mm tall black band with a 0.8 mm gray line of letters drawn inside it. The
+    # black left around the letters is 0.9 mm wide, too thin to fill on its own.
+    band, letters = box(12, 10, 21, 12.6), box(12.9, 10.9, 20.1, 11.7)
+    return band, letters, band.difference(letters)
+
+
+def test_a_thin_shape_is_a_fill_once_the_details_drawn_inside_it_are_added_back():
+    band, letters, black = _band_with_letters()
+    jacket = box(0, 0, 40, 40).difference(band)
+
+    layers, changes = run((NAVY, [jacket]), (BLACK, [black]), (LETTERS, [letters]))
+
+    by_color = {layer.color: layer.shapes for layer in layers}
+    [beanie] = by_color[BLACK]
+    assert beanie.stitch is StitchType.FILL
+    assert beanie.area.area == pytest.approx(band.area, abs=0.01)
+    [line] = by_color[LETTERS]
+    assert line.stitch is StitchType.RUNNING
+    assert line.over == BLACK
+    assert changes == ()
+
+
+def test_a_hole_that_shows_fabric_stays_open():
+    # A 0.8 mm frame around a 5 mm window of fabric with a short line in it.
+    frame = box(10, 10, 16.6, 16.6).difference(box(10.8, 10.8, 15.8, 15.8))
+    line = box(12, 13, 14.6, 13.6)
+
+    layers, _ = run((BLACK, [frame]), (LETTERS, [line]))
+
+    black = next(layer for layer in layers if layer.color == BLACK)
+    assert [shape.stitch for shape in black.shapes] == [StitchType.RUNNING]
+
+
+def test_an_empty_hole_stays_open():
+    # Like a small letter o: filling it would turn the ring into a dot.
+    ring = Point(20, 20).buffer(1.2).difference(Point(20, 20).buffer(0.4))
+
+    shape = only_shape(run((BLACK, [ring]))[0])
+
+    assert shape.stitch is StitchType.RUNNING
+
+
 def test_tiny_dot_on_fabric_is_removed_and_reported():
     layers, changes = run((NAVY, [box(10, 10, 30, 30)]), (ORANGE, [box(40, 40, 40.8, 40.8)]))
 
