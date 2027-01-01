@@ -134,3 +134,21 @@ Only the photo changed (the other four SVGs are the same as the last build, byte
 byte): 25 fills (was 24) and 57 lines (was 61), 3 fewer trims. Its DST and PES read back
 with the same 12582 needle points and 9 color changes as the plan. The extra cuts before
 its untrimmed underlay jumps are the known difference from M9 build 2 (DST 5, PES 15).
+
+### M9: thin shapes unlike the colors around them kept
+
+2027-01-01, same setup. A thin shape between colors that is no mix of them is kept as a
+line over the fill it merges into (the skier's face band, fingers and shoe stripes).
+Counts from Ink/Stitch's CSV export at 90 mm.
+
+| Design | Ink/Stitch stitches | Report estimate | Off by | Ink/Stitch trims | Report trims | Color changes |
+| ------ | ------------------- | --------------- | ------ | ---------------- | ------------ | ------------- |
+| logo | 8490 | 8575 | +1.0% | 2 | 2 | 3 |
+| lineart | 1001 | 1097 | +9.6% | 4 | 4 | 0 |
+| text | 1379 | 1254 | -9.1% | 38 | 38 | 1 |
+| gradient | 9666 | 9645 | -0.2% | 0 | 0 | 5 |
+| photo | 12646 | 12078 | -4.5% | 61 | 61 | 9 |
+
+Again only the photo changed: 62 lines (was 57), 5 more trims. Its DST and PES read back
+with the same 12646 needle points and 9 color changes as the plan, and the same known
+extra cuts before untrimmed underlay jumps (DST 5, PES 15).

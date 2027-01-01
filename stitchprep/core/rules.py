@@ -25,7 +25,12 @@
      color, like a drawcord on a jacket. It is a running stitch sewn over that color's
      fill. A sliver thinner than the line along its edge, where the art blurs, counts
      as the color the sliver merges into.
-   - mostly bordered by other stitched shapes of several colors: a sliver between
+   - mostly bordered by other colors (75%, not the canvas edge), and unlike each of
+     them and every mix of two of them: part of the drawing, like a face outline
+     between a jacket and skin. It is a running stitch sewn over the fill it merges
+     into (see 4).
+   - mostly bordered by other stitched shapes, with a color close to one of theirs or
+     to a mix of two of them, where they blur into each other: a sliver between
      colors, too thin.
    - otherwise it is a line on fabric: a running stitch along its centerline.
 4. Shapes that are too small or too thin merge into the fill they share the most
@@ -88,6 +93,12 @@ ONE_COLOR_SHARE = 0.75
 # to 25 from it; the cords, zips and seams of a drawing (Viraj's skier) are further.
 # Closer lines would barely show in thread and cost trims.
 DRAWN_LINE_MIN_DELTA_E = 25.0
+
+# A thin shape between several colors is the blurred edge where they meet when its
+# color is within this of one of them or of a mix of two of them. Any further and it
+# is part of the drawing, like a face outline between a jacket and skin. The same
+# limit as for a line drawn on one color.
+BLEND_MAX_DELTA_E = DRAWN_LINE_MIN_DELTA_E
 
 # Fills at least this many times longer than they are wide count as "long" for satin.
 SATIN_MIN_ASPECT = 3.0
@@ -431,8 +442,9 @@ def _plan(piece: _Piece, neighbors: _Neighbors, config: Config) -> _Plan:
 
 @dataclass(frozen=True)
 class _Drawn:
-    """Finds the thin shapes between colors that are lines drawn on one color, once the
-    slivers know where they go (first). Shares of border are of the traced outline."""
+    """Finds the thin shapes between colors that are lines drawn on one color, or parts
+    of the drawing unlike every color around them, once the slivers know where they go
+    (first). Shares of border are of the traced outline."""
 
     pieces: list[_Piece]
     outlines: list[Polygon]
@@ -443,26 +455,41 @@ class _Drawn:
     lab: np.ndarray
 
     def replan(self, index: int, plan: _Plan) -> _Plan:
-        if plan.kind is not _Kind.TOO_THIN or self._under(index) is None:
+        if plan.kind is not _Kind.TOO_THIN:
+            return plan
+        around = self._around(index)
+        if self._under(index, around) is None and not self._unlike_all(index, around):
             return plan
         return _Plan(_Kind.DRAWN_ON, None, (plan.thin,), plan.between_colors, plan.thin)
 
-    def _under(self, index: int) -> int | None:
-        """The color the shape is drawn on, if one other color it stands out from
-        borders most of its outline."""
-        own = self.owners[index]
+    def _around(self, index: int) -> dict[int, float]:
+        """Border length by the color of each neighbor, other than its own color."""
         by_color: dict[int, float] = defaultdict(float)
         for j, length in self.borders[index].items():
             by_color[self._seen_as(j, index)] += length
-        by_color.pop(own, None)
-        if not by_color:
+        by_color.pop(self.owners[index], None)
+        return by_color
+
+    def _under(self, index: int, around: dict[int, float]) -> int | None:
+        """The color the shape is drawn on, if one other color it stands out from
+        borders most of its outline."""
+        if not around:
             return None
-        under = max(sorted(by_color), key=by_color.__getitem__)
-        outline = self.outlines[index].boundary.length
-        if by_color[under] < ONE_COLOR_SHARE * outline:
+        under = max(sorted(around), key=around.__getitem__)
+        if around[under] < ONE_COLOR_SHARE * self.outlines[index].boundary.length:
             return None
-        contrast = float(np.linalg.norm(self.lab[own] - self.lab[under]))
+        contrast = float(np.linalg.norm(self.lab[self.owners[index]] - self.lab[under]))
         return under if contrast >= DRAWN_LINE_MIN_DELTA_E else None
+
+    def _unlike_all(self, index: int, around: dict[int, float]) -> bool:
+        """Whether other colors border most of the shape's outline and it is unlike each
+        of them and every mix of two of them: part of the drawing, not the band where
+        two colors blur into each other. A strip along the canvas edge is not judged."""
+        if sum(around.values()) < WEDGED_SHARE * self.outlines[index].boundary.length:
+            return False
+        own = self.lab[self.owners[index]]
+        colors = [self.lab[j] for j in sorted(around)]
+        return all(_to_mix(own, a, b) >= BLEND_MAX_DELTA_E for a in colors for b in colors)
 
     def _seen_as(self, neighbor: int, index: int) -> int:
         """A neighbor's color, or for a sliver thinner than the shape, the color the
@@ -471,6 +498,14 @@ class _Drawn:
         if is_sliver and self.pieces[neighbor].width < self.pieces[index].width:
             return self.owners[self.first[neighbor]]
         return self.owners[neighbor]
+
+
+def _to_mix(color: np.ndarray, a: np.ndarray, b: np.ndarray) -> float:
+    """Delta E from a LAB color to the nearest mix of LAB colors a and b."""
+    step = b - a
+    length = float(np.dot(step, step))
+    share = 0.0 if length == 0 else float(np.clip(np.dot(color - a, step) / length, 0, 1))
+    return float(np.linalg.norm(color - (a + share * step)))
 
 
 def _cores(piece: _Piece, config: Config) -> list[Polygon]:

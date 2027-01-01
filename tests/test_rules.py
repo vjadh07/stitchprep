@@ -16,6 +16,7 @@ from stitchprep.core.vectorize import ColorLayer
 NAVY = (29, 43, 83)
 WHITE = (253, 253, 254)
 ORANGE = (228, 87, 46)
+MIX = (128, 65, 64)  # halfway between navy and orange, like the blur where they meet
 CANVAS = (100.0, 100.0)
 
 
@@ -223,14 +224,14 @@ def test_sliver_between_two_colors_merges_into_the_one_it_borders_most():
     sliver = box(10, 20, 30, 20.3)
     orange = box(10, 20.3, 25, 30)
 
-    layers, changes = run((NAVY, [navy]), (WHITE, [sliver]), (ORANGE, [orange]))
+    layers, changes = run((NAVY, [navy]), (MIX, [sliver]), (ORANGE, [orange]))
 
     assert [layer.color for layer in layers] == [NAVY, ORANGE]
     assert layers[0].shapes[0].area.area == pytest.approx(206.0, abs=0.01)
     [change] = changes
     assert change.action == "merged"
     assert change.reason == "too thin"
-    assert change.color == WHITE
+    assert change.color == MIX
     assert change.merged_into == NAVY
 
 
@@ -289,6 +290,37 @@ def test_a_line_close_in_color_to_the_one_under_it_is_shading_and_merges():
     [change] = changes
     assert change.reason == "too thin"
     assert change.merged_into == NAVY
+
+
+JACKET = (61, 86, 134)  # the blue and skin of Viraj's skier
+SKIN = (164, 140, 110)
+
+
+def _band_between_jacket_and_skin(color):
+    # A 0.8 mm band between the jacket (20 mm of border) and skin (15 mm), like the
+    # outline of a face.
+    jacket, band, skin = box(10, 10, 30, 20), box(10, 20, 30, 20.8), box(10, 20.8, 25, 30)
+    return run((JACKET, [jacket]), (color, [band]), (SKIN, [skin]))
+
+
+def test_a_band_between_colors_that_is_no_mix_of_them_is_a_line_drawn_on_one():
+    layers, changes = _band_between_jacket_and_skin(BLACK)
+
+    black = next(layer for layer in layers if layer.color == BLACK)
+    [outline] = black.shapes
+    assert outline.stitch is StitchType.RUNNING
+    assert outline.over == JACKET
+    assert changes == ()
+
+
+def test_a_band_between_colors_that_is_a_mix_of_them_is_a_blurred_edge_and_merges():
+    mix = (112, 113, 122)  # halfway between the jacket and skin
+
+    layers, changes = _band_between_jacket_and_skin(mix)
+
+    assert [layer.color for layer in layers] == [JACKET, SKIN]
+    [change] = changes
+    assert (change.reason, change.merged_into) == ("too thin", JACKET)
 
 
 def test_a_line_on_fabric_is_sewn_over_nothing():
@@ -396,7 +428,7 @@ def _sliver_change():
     navy = box(10, 10, 30, 20)
     sliver = box(10, 20, 30, 20.3)
     orange = box(10, 20.3, 25, 30)
-    [change] = run((NAVY, [navy]), (WHITE, [sliver]), (ORANGE, [orange]))[1]
+    [change] = run((NAVY, [navy]), (MIX, [sliver]), (ORANGE, [orange]))[1]
     return change
 
 
